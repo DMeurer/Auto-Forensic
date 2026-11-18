@@ -58,7 +58,8 @@ fn lonewolf_gives_its_windows_system_with_hives_event_logs_and_prefetch() {
 
     let mut families: Vec<String> = p.systems().unwrap().into_iter().map(|s| s.family).collect();
     families.sort();
-    // Partition 1, the recovery partition (`Recovery/WindowsRE`), belongs to the Windows system.
+    // Partition 1, the recovery partition (`Recovery/WindowsRE`), and partition 2, the EFI system
+    // partition (FAT32, `EFI/Microsoft/Boot`), belong to the Windows system.
     assert_eq!(families, ["windows"]);
 
     let index = p.store.artifacts().unwrap();
@@ -66,9 +67,10 @@ fn lonewolf_gives_its_windows_system_with_hives_event_logs_and_prefetch() {
     let mut file_systems = vec![];
     for a in index.all() {
         let steps = a.locator.steps();
-        // M3: the NTFS file systems of the system's partitions, for fs.timeline.
-        if a.kind.as_str() == "fs.ntfs" {
-            file_systems.push(steps[1].id.clone());
+        // M3: the file systems of the system's partitions, for fs.timeline (since U1 the EFI
+        // system partition's FAT32 too).
+        if a.kind.as_str().starts_with("fs.") {
+            file_systems.push((steps[1].id.clone(), a.kind.as_str().to_string()));
             continue;
         }
         assert_eq!(steps[1].id, "4", "on the Windows partition");
@@ -79,7 +81,14 @@ fn lonewolf_gives_its_windows_system_with_hives_event_logs_and_prefetch() {
             .push(steps.last().unwrap().id.clone());
     }
     file_systems.sort();
-    assert_eq!(file_systems, ["1", "4"]);
+    assert_eq!(
+        file_systems,
+        [
+            ("1".to_string(), "fs.ntfs".to_string()),
+            ("2".into(), "fs.fat32".into()),
+            ("4".into(), "fs.ntfs".into())
+        ]
+    );
     let count = |k: &str| kinds.get(k).map_or(0, Vec::len);
     assert_eq!(count("windows.evtx"), 146);
     // X3: shortcuts below the user profiles and in the shared Start Menu.
@@ -585,7 +594,8 @@ fn lonewolf_gives_its_windows_system_with_hives_event_logs_and_prefetch() {
 
     // M3: fs.timeline on both NTFS partitions (~/af-stage3/m3): the Windows partition's 142,956
     // entries (as MFTECmd) with the $SI times of the loose $MFT plugin, and the recovery
-    // partition's 31.
+    // partition's 31; since U1 also the EFI system partition's 336 entries with times (as many as
+    // TSK's `fls`, 154 of them deleted), three FAT times each.
     let parts: Vec<(String, i64, i64)> = db
         .prepare(
             "SELECT split_part(r.locator, '/', 2), count(DISTINCT r.id), count(*) FROM events e \
@@ -601,6 +611,7 @@ fn lonewolf_gives_its_windows_system_with_hives_event_logs_and_prefetch() {
         parts,
         [
             ("volume.partition:1".to_string(), 31, 248),
+            ("volume.partition:2".to_string(), 336, 1008),
             ("volume.partition:4".to_string(), 142_956, 1_143_648)
         ]
     );

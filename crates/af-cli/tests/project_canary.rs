@@ -382,16 +382,16 @@ fn project_canary() {
         let mut after = system_blocks(&after);
         let stick_at = after
             .iter()
-            // fs.timeline, the change journal and its moved-to rule apply to every system; FAT
-            // has no adapter yet, so there is nothing to read.
+            // fs.timeline, the change journal and its moved-to rule apply to every system; since
+            // U1 the FAT reader gives the stick's 84 times, and NTFS's rules have nothing.
             .position(|b| {
                 b.ends_with(
-                    " FAT32-Win.E01\n    fs.timeline v2: not in this project\n    \
+                    "\n    fs.timeline v2: read, 84 items\n    \
                      windows.moved_to v1: not in this project\n    \
                      windows.usn v3: not in this project",
                 )
             })
-            .unwrap_or_else(|| panic!("the stick isn't a system with nothing read: {after:?}"));
+            .unwrap_or_else(|| panic!("the stick isn't a system with its times read: {after:?}"));
         assert!(after.remove(stick_at).contains(" none "));
         before.sort();
         after.sort();
@@ -401,7 +401,11 @@ fn project_canary() {
             s.tags_of(&Endpoint::Event(EventId(tagged))).unwrap(),
             ["suspicious"]
         );
-        assert_eq!(s.events().unwrap().len(), 15, "the stick adds no events");
+        assert_eq!(
+            s.events().unwrap().len(),
+            15 + 84,
+            "the stick adds its file times"
+        );
     }
     std::fs::remove_dir_all(&parent).unwrap();
 }

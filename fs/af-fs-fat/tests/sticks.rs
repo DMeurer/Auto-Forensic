@@ -1,0 +1,149 @@
+//! U1 on the generated FAT16, FAT32 and exFAT fixtures (`cargo xtask fixtures ~/af-stage3/fixtures`,
+//! I2) and the two sticks Windows formatted (`DF/various/USB-Stick images`, stage 1 T5): each
+//! passes af-core's file system check, and its live files hash as TSK's `icat` gives them. Skips
+//! an image that is missing. `AF_DUMP=<folder>` writes each listing there for a comparison with
+//! TSK's `fls` and `icat`.
+
+use af_core::bytes::{ByteSource, Locator};
+use af_core::fs::{FileSystem, StreamName, check, paths};
+use af_fs_fat::Fat;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+fn open(file: PathBuf, volume: &str) -> Option<Fat> {
+    if !file.is_file() {
+        return None;
+    }
+    let img: Arc<dyn ByteSource> = Arc::from(
+        af_host::ewf::open_image(&[file], Locator::root("source.image", "stick")).unwrap(),
+    );
+    let vols = af_host::volumes::list(img).unwrap();
+    let v = vols.volumes.iter().find(|v| v.id == volume).unwrap();
+    Some(Fat::open(v.view.clone()).unwrap())
+}
+
+fn fixture(name: &str) -> Option<Fat> {
+    let dir =
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("af-stage3/fixtures");
+    open(dir.join(name), "whole")
+}
+
+fn windows(name: &str) -> Option<Fat> {
+    let dir = PathBuf::from("/mnt/hgfs/VM_sharedFolder/DF/various/USB-Stick images");
+    open(dir.join(name), "1")
+}
+
+/// Every entry as `path<TAB>live or deleted<TAB>size<TAB>sha256` (files), sorted.
+fn listing(fs: &Fat) -> Vec<String> {
+    let mut out = vec![];
+    for e in fs.all() {
+        let e = e.unwrap();
+        let Some(s) = e.streams.first() else {
+            continue;
+        };
+        let src = fs.open(&e.id, &StreamName::Default).unwrap().unwrap();
+        let sha = af_host::ewf::sha256_of(&*src).unwrap();
+        for p in paths(fs, &e).unwrap() {
+            let state = if e.allocated { "live" } else { "deleted" };
+            out.push(format!(
+                "{}\t{state}\t{}\t{}\t{sha}",
+                p.display(),
+                s.size,
+                src.len()
+            ));
+        }
+    }
+    out.sort();
+    out
+}
+
+fn dump(name: &str, lines: &[String]) {
+    if let Some(dir) = std::env::var_os("AF_DUMP") {
+        std::fs::write(
+            PathBuf::from(dir).join(format!("{name}.tsv")),
+            lines.join("\n") + "\n",
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn every_stick_passes_the_check() {
+    let all = [
+        ("fat16", fixture("fat16.img")),
+        ("fat32", fixture("fat32.img")),
+        ("exfat", fixture("exfat.img")),
+        ("FAT32-Win", windows("FAT32-Win.E01")),
+        ("ExFAT-Win", windows("ExFAT-Win.E01")),
+    ];
+    for (name, fs) in all {
+        let Some(fs) = fs else { continue };
+        let report = check(&fs).unwrap();
+        assert!(report.problems.is_empty(), "{name}: {:#?}", report.problems);
+        dump(name, &listing(&fs));
+    }
+}
+
+/// What TSK recovers from the deleted entries (stage 1, T5): on FAT32-Win the 10 long names it
+/// lists (the 5 others Windows stored as short names only, so their first letter is lost), and
+/// where a file's clusters are still free, the same content. The generated FAT32 stick's
+/// `Geburtstag.jpg` is its truth file's.
+#[test]
+fn deleted_files_as_tsk_recovers_them() {
+    let deleted = |lines: &[String]| -> Vec<(String, String)> {
+        lines
+            .iter()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                (f[1] == "deleted").then(|| (f[0].to_string(), f[4].to_string()))
+            })
+            .collect()
+    };
+    if let Some(fs) = windows("FAT32-Win.E01") {
+        let d = deleted(&listing(&fs));
+        assert_eq!(d.len(), 15);
+        assert_eq!(d.iter().filter(|(p, _)| !p.contains('?')).count(), 10);
+        let sha = |path: &str| d.iter().find(|(p, _)| p == path).map(|(_, s)| s.as_str());
+        let bild1 = "b34387db331f859843a9a26bc27e9a874488dbe7008d15182bc8b504d69c289a";
+        assert_eq!(sha("/Bild1.jpeg"), Some(bild1));
+        assert_eq!(sha("/images/Bild1.jpeg"), Some(bild1));
+    }
+    if let Some(fs) = windows("ExFAT-Win.E01") {
+        let d = deleted(&listing(&fs));
+        assert_eq!(d.len(), 3);
+        assert!(d.contains(&(
+            "/images/handy.jpg".into(),
+            "6bcdbece13205a5feebeef82aee0efd2afd3cc2bf9986d4bb1eab245f495c66e".into()
+        )));
+    }
+    if let Some(fs) = fixture("fat32.img") {
+        assert!(deleted(&listing(&fs)).contains(&(
+            "/Geburtstag.jpg".into(),
+            "9301ce18588cd797a861aa65703512608d82c8489d1e657b56f7ce4d80463f48".into()
+        )));
+    }
+}
+
+/// Windows writes exFAT times with their offset from UTC (+60 min on these sticks): the zone is
+/// then known and the key is UTC; FAT keeps local time in an unknown zone.
+#[test]
+fn exfat_offsets_make_the_zone_known() {
+    use af_core::time::Zone;
+    let check = |fs: &Fat, name: &str, want: fn(&Zone) -> bool| {
+        let e = fs
+            .all()
+            .map(Result::unwrap)
+            .find(|e| e.times.iter().any(|(k, _)| k.as_str() == name))
+            .unwrap();
+        let (_, t) = e.times.iter().find(|(k, _)| k.as_str() == name).unwrap();
+        assert!(want(&t.zone), "{name}: {:?}", t.zone);
+    };
+    if let Some(fs) = windows("ExFAT-Win.E01") {
+        check(&fs, "exfat.modified", |z| {
+            *z == Zone::KnownLocal { offset_min: 60 }
+        });
+    }
+    if let Some(fs) = windows("FAT32-Win.E01") {
+        check(&fs, "fat.modified", |z| *z == Zone::Unknown);
+    }
+}

@@ -25,6 +25,7 @@ use af_core::runner::{
 };
 use af_core::system::{Family, System, VolumeId};
 use af_fs_archive::Archive;
+use af_fs_fat::Fat;
 use af_fs_ntfs::Ntfs;
 use af_host::folder::{FileSource, FolderVolume};
 use std::collections::HashMap;
@@ -527,6 +528,9 @@ pub(crate) fn file_systems(s: &SourceInfo) -> io::Result<FileSystems> {
 pub(crate) fn open_fs(v: &af_host::volumes::Volume) -> Option<io::Result<Box<dyn FileSystem>>> {
     match v.content.name() {
         "ntfs" => Some(Ntfs::open(v.view.clone()).map(|fs| Box::new(fs) as Box<dyn FileSystem>)),
+        "fat12" | "fat16" | "fat32" | "exfat" => {
+            Some(Fat::open(v.view.clone()).map(|fs| Box::new(fs) as Box<dyn FileSystem>))
+        }
         _ => None,
     }
 }

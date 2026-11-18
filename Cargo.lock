@@ -106,6 +106,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "af-fs-fat"
+version = "0.0.0"
+dependencies = [
+ "af-core",
+ "af-host",
+ "fat-core",
+]
+
+[[package]]
 name = "af-fs-ntfs"
 version = "0.0.0"
 dependencies = [
@@ -140,6 +149,7 @@ version = "0.0.0"
 dependencies = [
  "af-core",
  "af-fs-archive",
+ "af-fs-fat",
  "af-fs-ntfs",
  "af-host",
  "duckdb",
@@ -1037,6 +1047,13 @@ dependencies = [
  "rkyv",
  "serde",
  "simdutf8",
+]
+
+[[package]]
+name = "fat-core"
+version = "0.2.0"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -2,7 +2,8 @@
 //!
 //! - **Detect:** a volume with `Windows\System32\config\SYSTEM` holds a Windows system, which
 //!   claims that volume, and every recovery partition of the same source (a volume with
-//!   `Recovery\WindowsRE`), so the recovery files stay with their system (I23). Claiming its
+//!   `Recovery\WindowsRE`), so the recovery files stay with their system (I23), and every EFI
+//!   system partition with Windows' boot manager (`EFI\Microsoft\Boot`, U1). Claiming its
 //!   other partitions needs `MountedDevices` from the SYSTEM hive, which comes with the registry
 //!   capability (F11) and the registry plugins.
 //! - **Views:** one view with backslashes that ignores case. The system volume is `C:`; any
@@ -32,9 +33,10 @@ impl Detector for WindowsProfile {
     fn detect(&self, volumes: &[&dyn VolumeProbe]) -> Vec<Detected> {
         let marker = MemVolume::path(MARKER);
         let recovery = MemVolume::path("Recovery/WindowsRE");
+        let boot = MemVolume::path("EFI/Microsoft/Boot");
         let recoveries: Vec<VolumeId> = volumes
             .iter()
-            .filter(|v| v.exists(&recovery) && !v.exists(&marker))
+            .filter(|v| (v.exists(&recovery) || v.exists(&boot)) && !v.exists(&marker))
             .map(|v| v.id())
             .collect();
         volumes
@@ -411,6 +413,21 @@ mod tests {
             [os.id, re.id],
             "the system volume first"
         );
+        // So does an EFI system partition with Windows' boot manager (LoneWolf's, U1).
+        let efi = MemVolume::new(
+            3,
+            &["EFI/Microsoft/Boot", "EFI/Microsoft/Boot/bootmgfw.efi"],
+        );
+        let (sid, vid) = counters();
+        let (systems, _) = build_systems(
+            &[&efi, &os],
+            &profiles(),
+            &Capabilities::default(),
+            sid,
+            vid,
+        );
+        assert_eq!(systems.len(), 1, "{systems:?}");
+        assert_eq!(systems[0].volumes, [os.id, efi.id]);
         // Without Windows on the source, a recovery partition is just a volume.
         let (sid, vid) = counters();
         let (alone, _) = build_systems(&[&re], &profiles(), &Capabilities::default(), sid, vid);

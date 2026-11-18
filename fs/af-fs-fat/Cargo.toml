@@ -1,0 +1,19 @@
+[package]
+name = "af-fs-fat"
+description = "FAT12, FAT16, FAT32 and exFAT as an af-core FileSystem, on our fat-core fork."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+af-core.workspace = true
+# Our fork of fat-core (Apache-2.0), branch `af`: see fs/README.md.
+fat-core = { path = "../../../fat-forensic/core" }
+
+[dev-dependencies]
+af-host.workspace = true
+
+[lints]
+workspace = true

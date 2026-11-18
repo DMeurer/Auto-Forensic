@@ -33,12 +33,15 @@ impl Plugin for Timeline {
             version: 2,
             applies_to: vec![],
             phases: vec![Phase::Extract],
-            // shortcut: required while NTFS is the only adapter; with a second one, list both as
-            // optional, so systems without a file system don't count as extracted.
-            inputs: vec![Input {
-                kind: Kind::new("fs.ntfs").expect("valid kind"),
-                required: true,
-            }],
+            // Every file system with an adapter, each optional: a system with none of them
+            // isn't acquired.
+            inputs: ["fs.ntfs", "fs.fat12", "fs.fat16", "fs.fat32", "fs.exfat"]
+                .iter()
+                .map(|k| Input {
+                    kind: Kind::new(k).expect("valid kind"),
+                    required: false,
+                })
+                .collect(),
             needs: vec![],
             produces: vec![Kind::new("fs.entry").expect("valid kind")],
         })

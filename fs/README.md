@@ -16,6 +16,18 @@ Before opening a pull request upstream, still to do: sign the commits with gitsi
 
 To take a newer upstream: on branch `af`, `git fetch https://github.com/SecurityRonin/ntfs-forensic main && git rebase FETCH_HEAD`, run upstream's tests, push, and update the pinned commit.
 
+## `af-fs-fat` and our `fat-core` fork
+
+`af-fs-fat` reads FAT12, FAT16, FAT32 and exFAT with `fat-core` (Apache-2.0, imported as `fat`) from our fork, https://github.com/DMeurer/fat-forensic, branch `af`, pinned by commit in `Cargo.toml`, made the same way as the NTFS fork. An entry's ID is the first cluster of its folder and its slot there, so deleted entries keep their own. Times stay raw (`dos_local`, the access time a date); exFAT's offset from UTC makes the zone known.
+
+| Patch | Commits | Why |
+|---|---|---|
+| Raw timestamps with exFAT UTC offsets (`RawTimestamp` on `Node`) | `test(core)` + `feat(core)` | `FatTimestamp` clamps bad fields and drops exFAT's UtcOffset fields, so neither the raw value nor the zone survived (U1) |
+| Deleted files read contiguous clusters up to their size | `test(core)` + `fix(core)` | Deleting frees the FAT entries, so a deleted file read one cluster, or the chain of a later file that took them (U3, as TSK) |
+| Deleted long-name pieces bind to their deleted short entry | `test(core)` + `fix(core)` | Windows marks them deleted too and they were skipped. The sequence byte is gone and any checksum fits some first byte, so they bind only if that byte is the long name's first character as Windows derives it (U2) |
+
+Not read yet: slack, unallocated clusters, orphaned folders (U5, U7).
+
 ## `af-fs-archive`
 
 Zip (with ZIP64) and tar (ustar, GNU long names, pax) as file systems, parsed by hand rather than with the `zip` and `tar` crates, so every member keeps its offset in the archive. A source added as `.zip` or `.tar` is referenced in place like an image and read through this crate (I22). Not read yet: member times, tar hard links, `.tar.gz`, split zips, encrypted or non-deflate zip members.
