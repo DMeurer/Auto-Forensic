@@ -85,6 +85,18 @@ impl Plugin for Timeline {
                         "recovered": e.recovered.as_ref().map(Kind::as_str),
                         "size": e.streams.iter().find(|s| s.name == StreamName::Default).map(|s| s.size),
                     });
+                    // The file system's own values (FAT's clusters and their reuse, U4), not where
+                    // the record lies, which the span says.
+                    let own: serde_json::Map<String, serde_json::Value> = e
+                        .attrs
+                        .iter()
+                        .filter(|(k, _)| !k.as_str().starts_with("fs.record."))
+                        .map(|(k, v)| (k.as_str().to_string(), v.clone().into()))
+                        .collect();
+                    let mut attrs = attrs;
+                    if !own.is_empty() {
+                        attrs["attrs"] = own.into();
+                    }
                     sink.record(
                         &id,
                         system,

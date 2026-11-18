@@ -23,7 +23,7 @@ af status ~/cases/case1
 
 1. **`af project new DIR`** makes the project. DIR must not exist or must be empty.
 2. **`af source add PROJECT PATH`** adds evidence.
-   - **Images** (`.E01`, `.dd`, `.raw`, `.img`, `.000`, `.001`, `.vmdk`, `.vhd`, `.vhdx`) are referenced in place and opened read-only. `af` hashes them on adding, so a large image takes a while.
+   - **Images** (`.E01`, `.dd`, `.raw`, `.img`, `.000`, `.001`, `.vmdk`, `.vhd`, `.vhdx`) are referenced in place and opened read-only. `af` hashes them on adding, so a large image takes a while. File systems read: NTFS, and FAT12, FAT16, FAT32 and exFAT (sticks, SD cards, EFI system partitions), deleted files included. FAT times are local time in an unknown zone; exFAT often stores its offset from UTC, which then makes them UTC.
    - **Loose files** are copied into the project. Registry hives are recognised by their content. For anything else, name the kind:
 
      | File | `--as` |
@@ -79,6 +79,7 @@ af group add PROJECT GROUP_ID ID ... --why "same size and name"
 af group show PROJECT GROUP_ID
 ```
 
+- **Deleted files on FAT and exFAT** are read as contiguous clusters up to their size, as TSK does. When their clusters belong to another file now, a link says so: "moved to" when a live file has the same first cluster and size (Windows moves a file within a stick by writing a new entry and deleting the old one), "overwritten by" when a later file took some or all of them.
 - **Tags and comments** work on events, groups and facts.
 - **Lists** hold events and groups in the order you added them. `af list add` can also copy in a group's members (`--from-group`) or another list (`--from-list`).
 - **Groups** are made by the rules (sessions, root keys, one per file, deleted files, program runs and so on) and by you. A program run is a Prefetch run time with the BAM entry of its last run and the journal events, until Windows writes the Prefetch file (at most 60 s), of the program, its Prefetch file and the files it lists. A deleted file is its journal creation and deletion, and its `$MFT` entry where that is left. `af group show` gives the reason for every member. Only your own groups can be changed.

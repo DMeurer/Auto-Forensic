@@ -148,6 +148,7 @@ fn lonewolf_gives_its_windows_system_with_hives_event_logs_and_prefetch() {
             &af_windows::sam::Sam,
             &af_windows::usb::Usb,
             &af_core::fs_timeline::Timeline,
+            &af_core::fat_reuse::FatReuse,
             &af_windows::usn::Journal,
             &af_windows::same_file::SameFile,
             &af_windows::file_groups::FileGroups,

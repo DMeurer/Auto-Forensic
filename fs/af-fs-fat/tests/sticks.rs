@@ -147,3 +147,68 @@ fn exfat_offsets_make_the_zone_known() {
         check(&fs, "fat.modified", |z| *z == Zone::Unknown);
     }
 }
+
+/// U4 and U6 on FAT32-Win (stage 1, T5): 8 deleted entries are leftovers of a move into
+/// `images/` (same first cluster and size as a live file there); `Bild.jpg`, in the root and in
+/// `images/`, is partly overwritten by `passwödder.txt`, written later and deleted too; the
+/// intact deleted photos are recoverable. ExFAT-Win's `Bild.jpg` is partly overwritten as well.
+#[test]
+fn deleted_files_say_who_holds_their_clusters() {
+    let content = |fs: &Fat| -> Vec<(String, String, String)> {
+        let mut out = vec![];
+        for e in fs.all().map(Result::unwrap).filter(|e| !e.allocated) {
+            let attr = |k: &str| {
+                e.attrs
+                    .iter()
+                    .find(|(n, _)| n.as_str() == k)
+                    .map(|(_, v)| v.clone())
+            };
+            let Some(c) = attr("fat.content") else {
+                continue;
+            };
+            let by = attr("fat.moved_to")
+                .or_else(|| attr("fat.overwritten_by"))
+                .and_then(|id| {
+                    fs.all()
+                        .map(Result::unwrap)
+                        .find(|o| id == format!("fat.entry:{}", hex(&o.id)))
+                })
+                .map(|o| paths(fs, &o).unwrap()[0].display())
+                .unwrap_or_default();
+            out.push((paths(fs, &e).unwrap()[0].display(), c, by));
+        }
+        out.sort();
+        out
+    };
+    if let Some(fs) = windows("FAT32-Win.E01") {
+        let c = content(&fs);
+        let moved: Vec<_> = c.iter().filter(|(_, s, _)| s == "moved").collect();
+        assert_eq!(moved.len(), 8, "{c:#?}");
+        assert!(moved.iter().all(|(_, _, to)| to.starts_with("/images/")));
+        for p in ["/Bild.jpg", "/images/Bild.jpg"] {
+            assert!(
+                c.contains(&(
+                    p.into(),
+                    "partly overwritten".into(),
+                    "/passwödder.txt".into()
+                )),
+                "{c:#?}"
+            );
+        }
+        for p in ["/Bild1.jpeg", "/images/Bild1.jpeg", "/passwödder.txt"] {
+            assert!(c.contains(&(p.into(), "recoverable".into(), String::new())));
+        }
+    }
+    if let Some(fs) = windows("ExFAT-Win.E01") {
+        let c = content(&fs);
+        assert!(c.contains(&(
+            "/images/Bild.jpg".into(),
+            "partly overwritten".into(),
+            "/passwödder.txt".into()
+        )));
+    }
+}
+
+fn hex(id: &af_core::ids::FileId) -> String {
+    id.value.iter().map(|b| format!("{b:02x}")).collect()
+}

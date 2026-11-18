@@ -33,6 +33,32 @@ pub struct Fat {
     /// Each folder's first cluster to the folder's own ID, for parents. The root's clusters
     /// (and FAT12/16's fixed root marker) map to the root.
     folders: HashMap<u32, FileId>,
+    /// What became of each deleted file's clusters (U4, U6).
+    reuse: HashMap<FileId, Reuse>,
+}
+
+/// Who holds a deleted file's clusters now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Reuse {
+    /// `recoverable`, `moved`, `renamed`, `partly overwritten` or `overwritten`.
+    content: &'static str,
+    /// The live file it was moved to, or the files written over it.
+    by: Vec<FileId>,
+}
+
+/// An ID as `fs.timeline` writes it into a record's locator (`fat.entry:<hex>`).
+fn id_text(id: &FileId) -> String {
+    let hex: String = id.value.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{}:{hex}", id.scheme)
+}
+
+/// When an entry was written on this volume, as one number that sorts like the time: its
+/// creation time (date word, time word, 10 ms count). Not the modification time, which a copy
+/// keeps from its source.
+fn stamp(n: &Node) -> Option<u64> {
+    n.created_raw
+        .filter(|r| r.date != 0)
+        .map(|r| (u64::from(r.date) << 24) | (u64::from(r.time) << 8) | u64::from(r.tenths))
 }
 
 fn err(e: FatError) -> io::Error {
@@ -180,6 +206,7 @@ impl Fat {
             },
             exfat,
             folders: HashMap::new(),
+            reuse: HashMap::new(),
         };
         let root = fat.fs.read_dir(fat::FileId::Root).map_err(err)?;
         // The root's entries name it by its first cluster (or FAT12/16's fixed-root marker).
@@ -195,10 +222,10 @@ impl Fat {
             .find(|n| n.is_volume_label && !n.is_deleted)
             .map(|n| n.name.trim_end().to_string());
         fat.info.label = label.or(boot_label);
+        let nodes = fat.walk();
         // Folders by first cluster; a live folder wins over a deleted one with the same start.
-        let mut found: Vec<(u32, FileId, bool)> = fat
-            .walk()
-            .into_iter()
+        let mut found: Vec<(u32, FileId, bool)> = nodes
+            .iter()
             .filter(|n| n.is_dir && n.first_cluster >= 2)
             .map(|n| (n.first_cluster, file_id(n.id), !n.is_deleted))
             .collect();
@@ -206,7 +233,107 @@ impl Fat {
         for (c, id, _) in found {
             fat.folders.insert(c, id);
         }
+        fat.reuse = fat.reuse_of(&nodes);
         Ok(fat)
+    }
+
+    /// For each deleted file, who holds its clusters now (U4, U6). A live file with the same
+    /// first cluster and size is where it was moved (Windows moves within a volume by writing a
+    /// new entry and deleting the old one), or renamed when in the same folder. Otherwise every live entry, and every deleted file
+    /// written to the volume later (created later), that has one of its clusters wrote over it.
+    /// shortcut: compares every deleted file with every entry; index clusters if a large card
+    /// gets slow.
+    fn reuse_of(&self, nodes: &[Node]) -> HashMap<FileId, Reuse> {
+        let g = self.fs.geometry();
+        let size = u64::from(g.cluster_size).max(1);
+        let clusters = |n: &Node| -> Vec<(u64, u64)> {
+            self.fs
+                .runs(n.id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(off, _)| *off >= g.data_start)
+                .map(|(off, len)| {
+                    let a = (off - g.data_start) / size;
+                    (a, a + len.div_ceil(size))
+                })
+                .collect()
+        };
+        let all: Vec<(&Node, Vec<(u64, u64)>)> = nodes
+            .iter()
+            .filter(|n| n.first_cluster >= 2)
+            .map(|n| (n, clusters(n)))
+            .collect();
+        let mut out = HashMap::new();
+        for (d, mine) in all
+            .iter()
+            .filter(|(n, _)| n.is_deleted && !n.is_dir && n.size > 0)
+        {
+            let total: u64 = mine.iter().map(|(a, b)| b - a).sum();
+            if total == 0 {
+                continue;
+            }
+            let moved = all.iter().find(|(l, _)| {
+                !l.is_deleted && !l.is_dir && l.first_cluster == d.first_cluster && l.size == d.size
+            });
+            if let Some((l, _)) = moved {
+                // In the same folder it is a rename, as L11 counts on NTFS: mostly programs and
+                // Windows Update writing through a temporary name.
+                let content = if dir_cluster(l.id) == dir_cluster(d.id) {
+                    "renamed"
+                } else {
+                    "moved"
+                };
+                out.insert(
+                    file_id(d.id),
+                    Reuse {
+                        content,
+                        by: vec![file_id(l.id)],
+                    },
+                );
+                continue;
+            }
+            let mut covered = vec![];
+            let mut by = vec![];
+            for (o, theirs) in &all {
+                let later = !o.is_deleted
+                    || (!o.is_dir && matches!((stamp(o), stamp(d)), (Some(a), Some(b)) if a > b));
+                if o.id == d.id || !later {
+                    continue;
+                }
+                let before = covered.len();
+                for &(a, b) in mine {
+                    for &(c, e) in theirs {
+                        if a.max(c) < b.min(e) {
+                            covered.push((a.max(c), b.min(e)));
+                        }
+                    }
+                }
+                if covered.len() > before {
+                    by.push(file_id(o.id));
+                }
+            }
+            covered.sort_unstable();
+            let mut taken = 0;
+            let mut run: Option<(u64, u64)> = None;
+            for (a, b) in covered {
+                run = match run {
+                    Some((x, y)) if a <= y => Some((x, y.max(b))),
+                    Some((x, y)) => {
+                        taken += y - x;
+                        Some((a, b))
+                    }
+                    None => Some((a, b)),
+                };
+            }
+            taken += run.map_or(0, |(x, y)| y - x);
+            let content = match taken {
+                0 => "recoverable",
+                t if t >= total => "overwritten",
+                _ => "partly overwritten",
+            };
+            out.insert(file_id(d.id), Reuse { content, by });
+        }
+        out
     }
 
     /// Every entry below the root, folders first in breadth, live and deleted, without `.`,
@@ -299,7 +426,19 @@ impl Fat {
                 // A deleted file's FAT entries are free: its content is read as contiguous
                 // clusters up to its size, which may be wrong for a fragmented file.
                 if n.is_deleted && !n.is_dir {
-                    a.push((kind("fat.content"), "assumed contiguous".into()));
+                    a.push((kind("fat.clusters"), "assumed contiguous".into()));
+                }
+                if let Some(r) = self.reuse.get(&file_id(n.id)) {
+                    a.push((kind("fat.content"), r.content.into()));
+                    if !r.by.is_empty() {
+                        let by = r.by.iter().map(id_text).collect::<Vec<_>>().join(", ");
+                        let key = match r.content {
+                            "moved" => "fat.moved_to",
+                            "renamed" => "fat.renamed_to",
+                            _ => "fat.overwritten_by",
+                        };
+                        a.push((kind(key), by));
+                    }
                 }
                 a
             },

@@ -35,6 +35,7 @@ const PLUGINS: &[&dyn Plugin] = &[
     &af_windows::usb::Usb,
     &af_windows::mft::Mft,
     &af_core::fs_timeline::Timeline,
+    &af_core::fat_reuse::FatReuse,
     &af_windows::usn::Journal,
     &af_windows::same_file::SameFile,
     &af_windows::file_groups::FileGroups,
