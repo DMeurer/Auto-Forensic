@@ -537,6 +537,17 @@ impl VolumeRow {
     pub fn coverage(&self) -> String {
         let c = self.content.as_str();
         match &self.read {
+            // An earlier file system's clusters belong to the volumes on top: its free space
+            // and slack are theirs.
+            Some(Ok(())) if self.id.starts_with("earlier") => {
+                format!("read with the {c} reader as an earlier file system; its free clusters and slack aren't listed")
+            }
+            Some(Ok(())) if matches!(c, "fat12" | "fat16" | "fat32") => format!(
+                "read with the {c} reader; free clusters are listed as <unallocated>, file slack under <slack>"
+            ),
+            Some(Ok(())) if c == "exfat" => format!(
+                "read with the {c} reader; file slack is listed under <slack>; unallocated space isn't searched"
+            ),
             Some(Ok(())) => format!(
                 "read with the {c} reader; unallocated space, file slack, index slack and volume shadow copies aren't searched"
             ),
@@ -876,14 +887,14 @@ mod tests {
                     "read with the ntfs reader; unallocated space, file slack, index slack and volume shadow copies aren't searched".into()
                 ),
                 ("gap2", outside.into()),
-                ("2", "read with the fat12 reader; unallocated space, file slack, index slack and volume shadow copies aren't searched".into()),
+                ("2", "read with the fat12 reader; free clusters are listed as <unallocated>, file slack under <slack>".into()),
                 ("3", "not read: bitlocker (locked), af can't decrypt it yet".into()),
                 ("4", format!("not read: the ntfs reader failed: {}", reader_failed.unwrap().unwrap_err())),
             ]
         );
         let status = p.status(&[]).unwrap();
         assert!(
-            status.contains("      read with the fat12 reader; unallocated space, file slack, index slack and volume shadow copies aren't searched\n"),
+            status.contains("      read with the fat12 reader; free clusters are listed as <unallocated>, file slack under <slack>\n"),
             "{status}"
         );
         std::fs::remove_dir_all(&root).unwrap();

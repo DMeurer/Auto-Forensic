@@ -215,14 +215,14 @@ fn hex(id: &af_core::ids::FileId) -> String {
 
 /// U5 on real cards: the orphan search finds no folder of the current file system on the
 /// Android SD card (`DF/Gemacht/prvt/s3-mini-sd.E01`): the 4,426 orphans TSK lists there belong
-/// to an earlier FAT16 that Windows made at sector 135 (U8). Its five entries pass the check.
+/// to an earlier FAT16 that Windows made at sector 135 (U8). Its entries pass the check.
 #[test]
 fn the_sd_cards_file_system_has_no_orphans() {
     let file = PathBuf::from("/mnt/hgfs/VM_sharedFolder/DF/Gemacht/prvt/s3-mini-sd.E01");
     let Some(fs) = open(file, "1") else { return };
     let report = check(&fs).unwrap();
     assert!(report.problems.is_empty(), "{:#?}", report.problems);
-    assert_eq!(report.entries, 5);
+    assert_eq!(report.entries, 11, "5 entries and the U7 views");
     let orphans = fs
         .all()
         .map(Result::unwrap)
@@ -302,4 +302,38 @@ fn the_sd_card_keeps_an_earlier_fat16() {
         .filter(|e| attr(e, "fat.overwritten_by_current").is_some())
         .count();
     assert_eq!(overwritten, 6);
+}
+
+/// U7: `<unallocated>` is every free cluster and the sectors after the last one, in order, and
+/// hashes like TSK's `blkls`; `<slack>/<path>` is the tail of a live file's last cluster, as the
+/// end of TSK's `icat -s` (checked for every slack file of these sticks with
+/// `scratchpad/u7/slack_compare.py`). exFAT has slack but no `<unallocated>` yet.
+#[test]
+fn unallocated_and_slack_read_like_tsk() {
+    let sha = |fs: &Fat, path: &str| {
+        listing(fs)
+            .into_iter()
+            .find(|l| l.split('\t').next() == Some(path))
+            .map(|l| l.rsplit('\t').next().unwrap().to_string())
+    };
+    if let Some(fs) = fixture("fat32.img") {
+        assert_eq!(
+            sha(&fs, "/<unallocated>").as_deref(),
+            Some("a3d4338b970c8ff21aa9f2f79eb266d6677907fad322e008fa47bf837ee1d713")
+        );
+    }
+    if let Some(fs) = windows("FAT32-Win.E01") {
+        assert_eq!(
+            sha(&fs, "/<unallocated>").as_deref(),
+            Some("9ddbe6d974d336f490be03672894049f9c769bc8d6c292223e8658970c64f87b")
+        );
+        assert_eq!(
+            sha(&fs, "/<slack>/images/IMG_1354.jpeg").as_deref(),
+            Some("c1ca84fdbd06d4f2e7ff56bccdb9db88c9791ab7231ba441bcb2075c85f709c6")
+        );
+    }
+    if let Some(fs) = windows("ExFAT-Win.E01") {
+        assert_eq!(sha(&fs, "/<unallocated>"), None);
+        assert!(listing(&fs).iter().any(|l| l.starts_with("/<slack>/")));
+    }
 }

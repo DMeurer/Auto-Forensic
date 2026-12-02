@@ -591,6 +591,240 @@ impl Fat {
     }
 }
 
+/// af's own views of a volume (U7), in the `fat.view` scheme: the first byte says which, the
+/// rest is the real entry's `fat.entry` value. `<unallocated>` is every free cluster in order,
+/// `<slack>/…` mirrors every live folder and holds each live file whose last cluster has a tail.
+const UNALLOCATED: u8 = 1;
+const SLACK_FILE: u8 = 2;
+/// `<slack>` itself (no rest), or its mirror of a real folder.
+const SLACK_DIR: u8 = 3;
+
+fn view_id(tag: u8, of: &FileId) -> FileId {
+    let mut value = vec![tag];
+    value.extend(&of.value);
+    FileId {
+        scheme: kind("fat.view"),
+        value,
+    }
+}
+
+/// A view entry: no times, so no events; allocated, as nothing else claims these bytes.
+fn view_entry(
+    id: FileId,
+    folder: bool,
+    name: Name,
+    parent: FileId,
+    size: u64,
+    what: String,
+) -> Entry {
+    Entry {
+        id,
+        kind: if folder {
+            EntryKind::Folder
+        } else {
+            EntryKind::File
+        },
+        names: vec![EntryName {
+            parent,
+            name,
+            kind: kind("fs.name"),
+            alias: false,
+        }],
+        times: vec![],
+        allocated: true,
+        recovered: None,
+        streams: if folder {
+            vec![]
+        } else {
+            vec![StreamInfo {
+                name: StreamName::Default,
+                kind: kind("fs.data"),
+                size,
+            }]
+        },
+        attrs: vec![(kind("fat.view"), what)],
+    }
+}
+
+impl Fat {
+    /// The free clusters and the sectors after the last cluster as byte ranges, in order, as
+    /// TSK's `blkls` gives them. None for exFAT
+    /// or an earlier file system.
+    /// shortcut: exFAT keeps its free clusters in its allocation bitmap, which the fork doesn't
+    /// read yet; add it with exFAT orphans.
+    fn free_ranges(&self) -> Option<Vec<(u64, u64)>> {
+        if self.exfat || self.earlier {
+            return None;
+        }
+        let g = self.fs.geometry();
+        // The sectors after the last cluster are no one's either (TSK's `blkls` gives them too).
+        let end = (g.total_sectors * u64::from(g.bytes_per_sector)).min(self.volume.len());
+        let (mut out, mut at) = (vec![], g.data_start);
+        for (s, l) in self.fs.used_ranges() {
+            if s > at && at < end {
+                out.push((at, s.min(end) - at));
+            }
+            at = at.max(s + l);
+        }
+        if at < end {
+            out.push((at, end - at));
+        }
+        Some(out)
+    }
+
+    /// A live file's slack: the bytes after its data up to the end of its last cluster.
+    /// shortcut: deleted files have none, as their clusters are only assumed.
+    fn slack(&self, n: &Node) -> Option<(u64, u64)> {
+        if n.is_dir || n.is_deleted || self.earlier {
+            return None;
+        }
+        let size = u64::from(self.fs.geometry().cluster_size);
+        let (off, len) = *self.fs.runs(n.id).ok()?.last()?;
+        let tail = len % size;
+        (tail != 0).then(|| (off + len, size - tail))
+    }
+
+    fn unallocated_entry(&self) -> Option<Entry> {
+        let size = self.free_ranges()?.iter().map(|(_, l)| l).sum();
+        Some(view_entry(
+            view_id(UNALLOCATED, &root_id()),
+            false,
+            text("<unallocated>"),
+            root_id(),
+            size,
+            "free clusters".into(),
+        ))
+    }
+
+    fn slack_root(&self) -> Entry {
+        view_entry(
+            view_id(SLACK_DIR, &root_id()),
+            true,
+            text("<slack>"),
+            root_id(),
+            0,
+            "file slack".into(),
+        )
+    }
+
+    /// `real`'s mirror under `<slack>`: its long name in its folder's mirror.
+    fn mirror(&self, tag: u8, real: &Entry, size: u64, what: String) -> Option<Entry> {
+        let n = real.names.iter().find(|n| !n.alias)?;
+        Some(view_entry(
+            view_id(tag, &real.id),
+            tag == SLACK_DIR,
+            n.name.clone(),
+            view_id(SLACK_DIR, &n.parent),
+            size,
+            what,
+        ))
+    }
+
+    fn slack_entry(&self, n: &Node) -> Option<Entry> {
+        let (_, len) = self.slack(n)?;
+        let real = self.build(n);
+        self.mirror(
+            SLACK_FILE,
+            &real,
+            len,
+            format!("slack of {}", id_text(&real.id)),
+        )
+    }
+
+    /// The views after the walk: `<unallocated>`, `<slack>` with a mirror of every live folder
+    /// (parents first, as the walk goes in breadth), then the files that have slack.
+    fn views(&self, nodes: &[Node], entries: &[Entry]) -> Vec<Entry> {
+        if self.earlier {
+            return vec![];
+        }
+        let mut out: Vec<Entry> = self.unallocated_entry().into_iter().collect();
+        out.push(self.slack_root());
+        out.extend(
+            entries
+                .iter()
+                .filter(|e| e.kind == EntryKind::Folder && e.allocated && e.id != root_id())
+                .filter_map(|e| {
+                    self.mirror(SLACK_DIR, e, 0, format!("slack in {}", id_text(&e.id)))
+                }),
+        );
+        out.extend(nodes.iter().filter_map(|n| self.slack_entry(n)));
+        out
+    }
+
+    fn view(&self, id: &FileId) -> io::Result<Option<Entry>> {
+        let Some((&tag, rest)) = id.value.split_first() else {
+            return Ok(None);
+        };
+        let real = FileId {
+            scheme: kind("fat.entry"),
+            value: rest.to_vec(),
+        };
+        if self.earlier {
+            return Ok(None);
+        }
+        Ok(match (tag, rest.is_empty()) {
+            (UNALLOCATED, true) => self.unallocated_entry(),
+            (SLACK_DIR, true) => Some(self.slack_root()),
+            (SLACK_DIR, false) => self
+                .entry(&real)?
+                .filter(|e| e.kind == EntryKind::Folder && e.allocated)
+                .and_then(|e| {
+                    self.mirror(SLACK_DIR, &e, 0, format!("slack in {}", id_text(&e.id)))
+                }),
+            (SLACK_FILE, false) => match native(&real).map(|n| self.fs.meta(n)) {
+                Some(Ok(node)) => self.slack_entry(&node),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    /// A view's bytes: its ranges of the volume, one after the other.
+    fn view_bytes(&self, id: &FileId) -> io::Result<Option<Arc<dyn ByteSource>>> {
+        let ranges = match id.value.split_first() {
+            Some((&UNALLOCATED, [])) => self.free_ranges(),
+            Some((&SLACK_FILE, rest)) => native(&FileId {
+                scheme: kind("fat.entry"),
+                value: rest.to_vec(),
+            })
+            .and_then(|n| self.fs.meta(n).ok())
+            .and_then(|node| self.slack(&node))
+            .map(|r| vec![r]),
+            _ => None,
+        };
+        let Some(ranges) = ranges else {
+            return Ok(None);
+        };
+        let hex: String = id.value.iter().map(|b| format!("{b:02x}")).collect();
+        let loc = self
+            .volume
+            .locator()
+            .child("fs.file", &format!("fat.view={hex}"));
+        Ok(Some(Arc::new(ExtentSource::new(
+            self.volume.clone(),
+            extents(ranges),
+            loc,
+        )?)))
+    }
+}
+
+/// Byte ranges of the volume laid end to end.
+fn extents(ranges: Vec<(u64, u64)>) -> Vec<Extent> {
+    let mut at = 0;
+    ranges
+        .into_iter()
+        .map(|(off, len)| {
+            let e = Extent {
+                start: at,
+                len,
+                target: ExtentTarget::Parent(off),
+            };
+            at += len;
+            e
+        })
+        .collect()
+}
+
 impl FileSystem for Fat {
     fn info(&self) -> &FsInfo {
         &self.info
@@ -601,6 +835,9 @@ impl FileSystem for Fat {
     }
 
     fn entry(&self, id: &FileId) -> io::Result<Option<Entry>> {
+        if id.scheme.as_str() == "fat.view" {
+            return self.view(id);
+        }
         match native(id) {
             None => Ok(None),
             Some(fat::FileId::Root) => Ok(Some(self.root_entry())),
@@ -614,13 +851,22 @@ impl FileSystem for Fat {
     }
 
     fn list(&self, dir: &FileId) -> io::Result<Vec<(Name, FileId)>> {
-        let Some(d) = native(dir) else {
-            return Ok(vec![]);
-        };
         // An earlier file system has no allocated entries to list.
         if self.earlier {
             return Ok(vec![]);
         }
+        let mirror = dir.scheme.as_str() == "fat.view";
+        let real = match dir.value.split_first() {
+            Some((&SLACK_DIR, rest)) if mirror => FileId {
+                scheme: kind("fat.entry"),
+                value: rest.to_vec(),
+            },
+            _ if mirror => return Ok(vec![]),
+            _ => dir.clone(),
+        };
+        let Some(d) = native(&real) else {
+            return Ok(vec![]);
+        };
         let nodes = self.fs.read_dir(d).map_err(err)?;
         let mut out = vec![];
         for n in nodes {
@@ -628,23 +874,47 @@ impl FileSystem for Fat {
                 continue;
             }
             let id = file_id(n.id);
+            if mirror {
+                // Under `<slack>`: every live folder, and the files that have slack.
+                if n.is_dir {
+                    out.push((text(&n.name), view_id(SLACK_DIR, &id)));
+                } else if self.slack(&n).is_some() {
+                    out.push((text(&n.name), view_id(SLACK_FILE, &id)));
+                }
+                continue;
+            }
             // The 8.3 name is listed too, as lookups find it.
             if !self.exfat && !n.short_name.is_empty() && n.short_name != n.name {
                 out.push((text(&n.short_name), id.clone()));
             }
             out.push((text(&n.name), id));
         }
+        if !mirror && d == fat::FileId::Root {
+            out.extend(
+                self.unallocated_entry()
+                    .into_iter()
+                    .chain([self.slack_root()])
+                    .map(|e| (e.names[0].name.clone(), e.id)),
+            );
+        }
         Ok(out)
     }
 
     fn all(&self) -> Box<dyn Iterator<Item = io::Result<Entry>> + '_> {
-        let root = std::iter::once(Ok(self.root_entry()));
-        Box::new(root.chain(self.walk().into_iter().map(move |n| Ok(self.build(&n)))))
+        let nodes = self.walk();
+        let mut out: Vec<Entry> = std::iter::once(self.root_entry())
+            .chain(nodes.iter().map(|n| self.build(n)))
+            .collect();
+        out.extend(self.views(&nodes, &out));
+        Box::new(out.into_iter().map(Ok))
     }
 
     fn open(&self, id: &FileId, stream: &StreamName) -> io::Result<Option<Arc<dyn ByteSource>>> {
         if *stream != StreamName::Default {
             return Ok(None);
+        }
+        if id.scheme.as_str() == "fat.view" {
+            return self.view_bytes(id);
         }
         let Some(n) = native(id) else {
             return Ok(None);
@@ -657,16 +927,7 @@ impl FileSystem for Fat {
         if node.is_dir {
             return Ok(None);
         }
-        let mut extents = vec![];
-        let mut at = 0u64;
-        for (off, len) in self.fs.runs(n).map_err(err)? {
-            extents.push(Extent {
-                start: at,
-                len,
-                target: ExtentTarget::Parent(off),
-            });
-            at += len;
-        }
+        let extents = extents(self.fs.runs(n).map_err(err)?);
         // A size past the clusters the reader found reads as nothing more: the source ends there.
         let tag = match n {
             fat::FileId::Root => "root".to_string(),

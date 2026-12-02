@@ -34,7 +34,9 @@ To take a newer upstream: on branch `af`, `git fetch https://github.com/Security
 
 **Earlier file systems (U8):** `af-host` searches the gaps between partitions for a FAT or exFAT boot sector and lists each as `earlierN`. `Fat::open_earlier` reads it as it was, with nothing allocated, and marks files that the current FAT or exFAT volumes on top use (`fat.overwritten_by_current`). The Android SD card's FAT16 from Windows (sector 135) gives 4,560 entries with their folders, where TSK lists 4,426 orphans flat and reads them 1,408 sectors off. Not yet: a file system reformatted in place (its boot sector is gone; its layout would come from its `.` entries), and checks against an NTFS volume on top.
 
-Not read yet: slack and unallocated clusters (U7), exFAT orphans.
+**Slack and free space (U7):** each current volume gets af's own entries in the `fat.view` scheme, with no times, so no events. `/<unallocated>` is every free cluster and the sectors after the last one, in order, and hashes like TSK's `blkls`. `/<slack>/<path>` is the tail of a live file's last cluster, as the end of TSK's `icat -s` (all 31 slack files of the fixtures and both Windows sticks match); `<slack>` mirrors every live folder. An earlier file system gets neither, as its clusters belong to the volumes on top.
+
+Not read yet: exFAT free space and orphans (both need its allocation bitmap), slack of deleted files.
 
 ## `af-fs-archive`
 
