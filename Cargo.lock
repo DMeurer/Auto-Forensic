@@ -1052,6 +1052,7 @@ dependencies = [
 [[package]]
 name = "fat-core"
 version = "0.2.0"
+source = "git+https://github.com/DMeurer/fat-forensic?rev=ee93bf551df7629667d98a3e20a0fc77b053e456#ee93bf551df7629667d98a3e20a0fc77b053e456"
 dependencies = [
  "thiserror 2.0.21",
 ]

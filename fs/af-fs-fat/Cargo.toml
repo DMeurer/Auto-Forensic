@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 af-core.workspace = true
 # Our fork of fat-core (Apache-2.0), branch `af`: see fs/README.md.
-fat-core = { path = "../../../fat-forensic/core" }
+fat-core = { git = "https://github.com/DMeurer/fat-forensic", rev = "ee93bf551df7629667d98a3e20a0fc77b053e456" }
 
 [dev-dependencies]
 af-host.workspace = true
