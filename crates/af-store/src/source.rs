@@ -875,14 +875,14 @@ mod tests {
                     "read with the ntfs reader; unallocated space, file slack, index slack and volume shadow copies aren't searched".into()
                 ),
                 ("gap2", outside.into()),
-                ("2", "not read: af has no fat12 reader yet".into()),
+                ("2", "read with the fat12 reader; unallocated space, file slack, index slack and volume shadow copies aren't searched".into()),
                 ("3", "not read: bitlocker (locked), af can't decrypt it yet".into()),
                 ("4", format!("not read: the ntfs reader failed: {}", reader_failed.unwrap().unwrap_err())),
             ]
         );
         let status = p.status(&[]).unwrap();
         assert!(
-            status.contains("      not read: af has no fat12 reader yet\n"),
+            status.contains("      read with the fat12 reader; unallocated space, file slack, index slack and volume shadow copies aren't searched\n"),
             "{status}"
         );
         std::fs::remove_dir_all(&root).unwrap();

@@ -26,7 +26,9 @@ To take a newer upstream: on branch `af`, `git fetch https://github.com/Security
 | Deleted files read contiguous clusters up to their size | `test(core)` + `fix(core)` | Deleting frees the FAT entries, so a deleted file read one cluster, or the chain of a later file that took them (U3, as TSK) |
 | Deleted long-name pieces bind to their deleted short entry | `test(core)` + `fix(core)` | Windows marks them deleted too and they were skipped. The sequence byte is gone and any checksum fits some first byte, so they bind only if that byte is the long name's first character as Windows derives it (U2) |
 
-Not read yet: slack, unallocated clusters, orphaned folders (U5, U7).
+| Find and read deleted folders' free directory clusters (`directory_like_clusters`, `read_dir_at`) | `test(core)` + `feat(core)` | Orphans: a folder no walk from the root reaches. Each free cluster is tested as a whole (every slot a valid entry: upper-case 8.3 names, valid bits, dates that exist), one sector first. FAT12/16/32 only: exFAT's free clusters are in its allocation bitmap, which `fat-core` doesn't read (U5) |
+
+Not read yet: slack, unallocated clusters (U7), earlier file systems (U8), exFAT orphans.
 
 ## `af-fs-archive`
 

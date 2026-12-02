@@ -212,3 +212,21 @@ fn deleted_files_say_who_holds_their_clusters() {
 fn hex(id: &af_core::ids::FileId) -> String {
     id.value.iter().map(|b| format!("{b:02x}")).collect()
 }
+
+/// U5 on real cards: the orphan search finds no folder of the current file system on the
+/// Android SD card (`DF/Gemacht/prvt/s3-mini-sd.E01`): the 4,426 orphans TSK lists there belong
+/// to an earlier FAT16 that Windows made at sector 135 (U8). Its five entries pass the check.
+#[test]
+fn the_sd_cards_file_system_has_no_orphans() {
+    let file = PathBuf::from("/mnt/hgfs/VM_sharedFolder/DF/Gemacht/prvt/s3-mini-sd.E01");
+    let Some(fs) = open(file, "1") else { return };
+    let report = check(&fs).unwrap();
+    assert!(report.problems.is_empty(), "{:#?}", report.problems);
+    assert_eq!(report.entries, 5);
+    let orphans = fs
+        .all()
+        .map(Result::unwrap)
+        .filter(|e| paths(&fs, e).unwrap().iter().any(|p| p.orphan))
+        .count();
+    assert_eq!(orphans, 0);
+}

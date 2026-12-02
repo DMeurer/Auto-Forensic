@@ -21,6 +21,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::Arc;
 
+/// A folder to read: through an entry, or at a cluster no entry points at (an orphan).
+enum Dir {
+    Id(fat::FileId),
+    Cluster(u32),
+}
+
 /// FAT's directory attribute bits that make an entry a long-name piece or a volume label.
 const ATTR_VOLUME_LABEL: u32 = 0x08;
 
@@ -95,6 +101,16 @@ fn file_id(id: fat::FileId) -> FileId {
             }
         }
     }
+}
+
+/// The parent of an entry whose folder no entry points at: its folder's cluster with a slot
+/// that holds nothing.
+fn orphan_parent(id: fat::FileId) -> FileId {
+    let cluster = dir_cluster(id).unwrap_or(0);
+    file_id(fat::FileId::Entry {
+        dir_cluster: cluster,
+        index: u16::MAX,
+    })
 }
 
 fn native(id: &FileId) -> Option<fat::FileId> {
@@ -337,15 +353,32 @@ impl Fat {
     }
 
     /// Every entry below the root, folders first in breadth, live and deleted, without `.`,
-    /// `..`, long-name pieces and the volume label. A folder is read once even if two entries
-    /// point at it.
+    /// `..`, long-name pieces and the volume label; then the orphans (U5): entries in free
+    /// clusters that read as a folder no walk reaches, and below them. A folder is read once even
+    /// if two entries point at it.
     fn walk(&self) -> Vec<Node> {
         let mut out = vec![];
         let mut seen = HashSet::new();
-        let mut queue = VecDeque::from([fat::FileId::Root]);
-        while let Some(dir) = queue.pop_front() {
+        let mut queue = VecDeque::from([Dir::Id(fat::FileId::Root)]);
+        // Orphans come after the tree, so a folder the tree reaches is never taken for one.
+        let mut orphans = None;
+        loop {
+            let Some(dir) = queue.pop_front() else {
+                if orphans.is_some() {
+                    break;
+                }
+                let found = self.fs.directory_like_clusters().unwrap_or_default();
+                queue.extend(found.iter().map(|&c| Dir::Cluster(c)));
+                orphans = Some(found);
+                continue;
+            };
+            let read = match dir {
+                Dir::Id(id) => self.fs.read_dir(id),
+                Dir::Cluster(c) if seen.insert(c) => self.fs.read_dir_at(c),
+                Dir::Cluster(_) => continue,
+            };
             // A deleted folder's clusters may be gone: what can't be read is left out.
-            let Ok(nodes) = self.fs.read_dir(dir) else {
+            let Ok(nodes) = read else {
                 continue;
             };
             for n in nodes {
@@ -356,7 +389,7 @@ impl Fat {
                     continue;
                 }
                 if n.is_dir && n.first_cluster >= 2 && seen.insert(n.first_cluster) {
-                    queue.push_back(n.id);
+                    queue.push_back(Dir::Id(n.id));
                 }
                 out.push(n);
             }
@@ -368,7 +401,8 @@ impl Fat {
         let id = file_id(n.id);
         let parent = dir_cluster(n.id)
             .and_then(|c| self.folders.get(&c).cloned())
-            .unwrap_or_else(root_id);
+            // An orphan's folder is unknown: an ID with no entry, so its path is `<orphan>/…`.
+            .unwrap_or_else(|| orphan_parent(n.id));
         let mut names = vec![EntryName {
             parent: parent.clone(),
             name: text(&n.name),
