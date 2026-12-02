@@ -21,9 +21,19 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::Arc;
 
-/// A folder to read: through an entry, or at a cluster no entry points at (an orphan).
+/// The byte ranges a FAT or exFAT volume uses (system area and allocated clusters), for checking
+/// an earlier file system beneath it (U8).
+pub fn used_ranges(volume: Arc<dyn ByteSource>) -> io::Result<Vec<(u64, u64)>> {
+    Ok(FatFs::open(SourceReader::new(volume))
+        .map_err(err)?
+        .used_ranges())
+}
+
+/// A folder to read: through an entry, with whether its clusters must be checked (a deleted
+/// folder, or any folder of an earlier file system, may hold other data now), or at a cluster no
+/// entry points at (an orphan, checked when found).
 enum Dir {
-    Id(fat::FileId),
+    Id(fat::FileId, bool),
     Cluster(u32),
 }
 
@@ -41,6 +51,11 @@ pub struct Fat {
     folders: HashMap<u32, FileId>,
     /// What became of each deleted file's clusters (U4, U6).
     reuse: HashMap<FileId, Reuse>,
+    /// An earlier file system found under the current one (U8): none of its entries is
+    /// allocated any more.
+    earlier: bool,
+    /// For an earlier file system: the byte ranges the current ones use, sorted.
+    written_over: Vec<(u64, u64)>,
 }
 
 /// Who holds a deleted file's clusters now.
@@ -187,6 +202,21 @@ fn boot_fields(boot: &[u8], variant: FatVariant) -> (Option<String>, Option<Stri
 }
 
 impl Fat {
+    /// Opens an earlier file system found under the current one (U8): its entries are read as
+    /// it had them, and none is allocated, as the volume is now someone else's. `written_over`
+    /// are the byte ranges (from this volume's start) the file systems on top use: a file there
+    /// is marked as overwritten by the current file system.
+    pub fn open_earlier(
+        volume: Arc<dyn ByteSource>,
+        written_over: &[(u64, u64)],
+    ) -> io::Result<Self> {
+        let mut fat = Self::open(volume)?;
+        fat.earlier = true;
+        fat.written_over = written_over.to_vec();
+        fat.written_over.sort_unstable();
+        Ok(fat)
+    }
+
     /// Opens the FAT or exFAT volume in `volume`, such as a partition view.
     pub fn open(volume: Arc<dyn ByteSource>) -> io::Result<Self> {
         let fs = FatFs::open(SourceReader::new(volume.clone())).map_err(err)?;
@@ -223,6 +253,8 @@ impl Fat {
             exfat,
             folders: HashMap::new(),
             reuse: HashMap::new(),
+            earlier: false,
+            written_over: vec![],
         };
         let root = fat.fs.read_dir(fat::FileId::Root).map_err(err)?;
         // The root's entries name it by its first cluster (or FAT12/16's fixed-root marker).
@@ -359,22 +391,40 @@ impl Fat {
     fn walk(&self) -> Vec<Node> {
         let mut out = vec![];
         let mut seen = HashSet::new();
-        let mut queue = VecDeque::from([Dir::Id(fat::FileId::Root)]);
+        let mut queue = VecDeque::from([Dir::Id(fat::FileId::Root, self.earlier)]);
         // Orphans come after the tree, so a folder the tree reaches is never taken for one.
         let mut orphans = None;
+        // Every cluster of the folders read, so the search doesn't find them again.
+        let mut covered: HashSet<u32> = HashSet::new();
         loop {
             let Some(dir) = queue.pop_front() else {
                 if orphans.is_some() {
                     break;
                 }
-                let found = self.fs.directory_like_clusters().unwrap_or_default();
-                queue.extend(found.iter().map(|&c| Dir::Cluster(c)));
+                // An earlier file system's FAT is no one's now: search its allocated clusters too.
+                let found = self
+                    .fs
+                    .directory_like_clusters(!self.earlier)
+                    .unwrap_or_default();
+                queue.extend(
+                    found
+                        .iter()
+                        .filter(|c| !covered.contains(c))
+                        .map(|&c| Dir::Cluster(c)),
+                );
                 orphans = Some(found);
                 continue;
             };
             let read = match dir {
-                Dir::Id(id) => self.fs.read_dir(id),
-                Dir::Cluster(c) if seen.insert(c) => self.fs.read_dir_at(c),
+                Dir::Id(id, checked) => {
+                    covered.extend(self.clusters(id));
+                    if checked {
+                        self.fs.read_dir_checked(id)
+                    } else {
+                        self.fs.read_dir(id)
+                    }
+                }
+                Dir::Cluster(c) if seen.insert(c) && covered.insert(c) => self.fs.read_dir_at(c),
                 Dir::Cluster(_) => continue,
             };
             // A deleted folder's clusters may be gone: what can't be read is left out.
@@ -389,12 +439,46 @@ impl Fat {
                     continue;
                 }
                 if n.is_dir && n.first_cluster >= 2 && seen.insert(n.first_cluster) {
-                    queue.push_back(Dir::Id(n.id));
+                    queue.push_back(Dir::Id(n.id, n.is_deleted || self.earlier));
                 }
                 out.push(n);
             }
         }
         out
+    }
+
+    /// How much of an earlier file's data the current file systems use: `all` or `partly`.
+    fn current_over(&self, n: &Node) -> Option<&'static str> {
+        let runs = self.fs.runs(n.id).ok()?;
+        let total: u64 = runs.iter().map(|(_, l)| l).sum();
+        let mut hit = 0u64;
+        for (a, l) in &runs {
+            for (b, m) in &self.written_over {
+                let (lo, hi) = ((*a).max(*b), (a + l).min(b + m));
+                hit += hi.saturating_sub(lo);
+            }
+        }
+        match hit {
+            0 => None,
+            h if h >= total => Some("all"),
+            _ => Some("partly"),
+        }
+    }
+
+    /// The clusters of an entry's data (a folder's: its chain), by their numbers.
+    fn clusters(&self, id: fat::FileId) -> Vec<u32> {
+        let g = self.fs.geometry();
+        let size = u64::from(g.cluster_size).max(1);
+        self.fs
+            .runs(id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(off, _)| *off >= g.data_start)
+            .flat_map(|(off, len)| {
+                let first = (off - g.data_start) / size + 2;
+                (first..first + len.div_ceil(size)).filter_map(|c| u32::try_from(c).ok())
+            })
+            .collect()
     }
 
     fn build(&self, n: &Node) -> Entry {
@@ -449,14 +533,28 @@ impl Fat {
             },
             names,
             times,
-            allocated: !n.is_deleted,
-            recovered: n.is_deleted.then(|| kind("fat.dir.deleted_entry")),
+            allocated: !n.is_deleted && !self.earlier,
+            recovered: if self.earlier {
+                Some(kind("fat.earlier_file_system"))
+            } else {
+                n.is_deleted.then(|| kind("fat.dir.deleted_entry"))
+            },
             streams,
             attrs: {
                 let mut a = vec![
                     (kind("fat.attributes"), format!("0x{:02X}", n.attributes)),
                     (kind("fat.first_cluster"), n.first_cluster.to_string()),
                 ];
+                // In the earlier file system the entry was live or already deleted.
+                if self.earlier {
+                    let state = if n.is_deleted { "deleted" } else { "live" };
+                    a.push((kind("fat.earlier_state"), state.into()));
+                    if !n.is_dir
+                        && let Some(c) = self.current_over(n)
+                    {
+                        a.push((kind("fat.overwritten_by_current"), c.into()));
+                    }
+                }
                 // A deleted file's FAT entries are free: its content is read as contiguous
                 // clusters up to its size, which may be wrong for a fragmented file.
                 if n.is_deleted && !n.is_dir {
@@ -519,6 +617,10 @@ impl FileSystem for Fat {
         let Some(d) = native(dir) else {
             return Ok(vec![]);
         };
+        // An earlier file system has no allocated entries to list.
+        if self.earlier {
+            return Ok(vec![]);
+        }
         let nodes = self.fs.read_dir(d).map_err(err)?;
         let mut out = vec![];
         for n in nodes {

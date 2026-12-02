@@ -79,6 +79,7 @@ af group add PROJECT GROUP_ID ID ... --why "same size and name"
 af group show PROJECT GROUP_ID
 ```
 
+- **Earlier file systems:** when a card or stick was partitioned again, the space before the new partition may still hold the old file system's boot sector. `af` lists it as a volume of its own (`earlier1`), reads it as it was, with every entry marked as no longer allocated, and marks files the current file system has written over.
 - **Deleted files on FAT and exFAT** are read as contiguous clusters up to their size, as TSK does. When their clusters belong to another file now, a link says so: "moved to" when a live file has the same first cluster and size (Windows moves a file within a stick by writing a new entry and deleting the old one), "overwritten by" when a later file took some or all of them.
 - **Tags and comments** work on events, groups and facts.
 - **Lists** hold events and groups in the order you added them. `af list add` can also copy in a group's members (`--from-group`) or another list (`--from-list`).

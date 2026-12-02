@@ -28,7 +28,13 @@ To take a newer upstream: on branch `af`, `git fetch https://github.com/Security
 
 | Find and read deleted folders' free directory clusters (`directory_like_clusters`, `read_dir_at`) | `test(core)` + `feat(core)` | Orphans: a folder no walk from the root reaches. Each free cluster is tested as a whole (every slot a valid entry: upper-case 8.3 names, valid bits, dates that exist), one sector first. FAT12/16/32 only: exFAT's free clusters are in its allocation bitmap, which `fat-core` doesn't read (U5) |
 
-Not read yet: slack, unallocated clusters (U7), earlier file systems (U8), exFAT orphans.
+| Checked folder reads (`read_dir_checked`) | `test(core)` + `feat(core)` | A deleted folder's clusters, or an earlier file system's, may hold other data now; only clusters that still read as directory entries give entries (U8) |
+| Search allocated clusters too (`directory_like_clusters(false)`) | `test(core)` + `feat(core)` | An earlier file system's FAT is no one's now, and its folders may sit in clusters it gave away (U8) |
+| Used ranges (`used_ranges`) | `test(core)` + `feat(core)` | System area and allocated clusters, to mark what a file system made on top of an earlier one has written over (U8) |
+
+**Earlier file systems (U8):** `af-host` searches the gaps between partitions for a FAT or exFAT boot sector and lists each as `earlierN`. `Fat::open_earlier` reads it as it was, with nothing allocated, and marks files that the current FAT or exFAT volumes on top use (`fat.overwritten_by_current`). The Android SD card's FAT16 from Windows (sector 135) gives 4,560 entries with their folders, where TSK lists 4,426 orphans flat and reads them 1,408 sectors off. Not yet: a file system reformatted in place (its boot sector is gone; its layout would come from its `.` entries), and checks against an NTFS volume on top.
+
+Not read yet: slack and unallocated clusters (U7), exFAT orphans.
 
 ## `af-fs-archive`
 

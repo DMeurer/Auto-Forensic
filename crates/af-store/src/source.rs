@@ -547,7 +547,7 @@ impl VolumeRow {
             }
             None if c.ends_with("(locked)") => format!("not read: {c}, af can't decrypt it yet"),
             None if c == "unknown" && self.id.starts_with("gap") => {
-                "not read: space outside the partitions isn't searched".into()
+                "not read: space outside the partitions is only searched for an earlier file system's boot sector".into()
             }
             None if c == "unknown" => "not read: content not recognised".into(),
             None => format!("not read: af has no {c} reader yet"),
@@ -569,7 +569,8 @@ fn list_volumes(files: &[PathBuf]) -> (Vec<VolumeRow>, Vec<String>) {
                     len: v.len,
                     description: v.description.clone(),
                     content: v.content.name().into(),
-                    read: crate::run::open_fs(v).map(|r| r.map(|_| ()).map_err(|e| e.to_string())),
+                    read: crate::run::open_fs(v, &l.volumes)
+                        .map(|r| r.map(|_| ()).map_err(|e| e.to_string())),
                 })
                 .collect(),
             l.notes,
@@ -865,7 +866,7 @@ mod tests {
         let got: Vec<(&str, String)> = v.iter().map(|v| (v.id.as_str(), v.coverage())).collect();
         let reader_failed = v.iter().find(|v| v.id == "4").unwrap().read.clone();
         assert!(matches!(reader_failed, Some(Err(_))), "{got:?}");
-        let outside = "not read: space outside the partitions isn't searched";
+        let outside = "not read: space outside the partitions is only searched for an earlier file system's boot sector";
         assert_eq!(
             got,
             [
@@ -933,7 +934,7 @@ mod tests {
         assert_eq!(v[1].coverage(), "not read: content not recognised");
         assert_eq!(
             v[2].coverage(),
-            "not read: space outside the partitions isn't searched"
+            "not read: space outside the partitions is only searched for an earlier file system's boot sector"
         );
         p.remove_source(s.id).unwrap();
         assert_eq!(p.volumes(s.id).unwrap(), (vec![], vec![]));

@@ -3,6 +3,11 @@
 //!
 //! A partition whose content is unknown is searched for a table of its own, so a GPT inside an
 //! MBR partition (dfVFS `gpt_in_mbr.raw`) lists its partitions as `1/1`.
+//!
+//! The space between partitions is searched for the boot sector of an earlier FAT or exFAT file
+//! system (U8): a card or stick partitioned again keeps the old one there, as the Android SD card
+//! keeps the FAT16 Windows made at sector 135 before Android's at 2048. Each is listed as
+//! `earlier1`, `earlier2`, ..., spanning what its boot sector says, over the volumes made since.
 
 use af_core::bytes::{ByteSource, ExtentSource};
 use af_fmt_volume::partition::{Scheme, gaps, read_table};
@@ -35,8 +40,90 @@ pub struct Listing {
 pub fn list(src: Arc<dyn ByteSource>) -> io::Result<Listing> {
     let mut out = Listing::default();
     walk(&src, 0, "", &mut out)?;
+    earlier(&src, &mut out)?;
     out.volumes.sort_by_key(|v| v.start);
     Ok(out)
+}
+
+/// How far into a gap the search for an earlier boot sector goes: tables leave at most a few
+/// MiB before the first partition.
+/// shortcut: a large unpartitioned stretch is searched only at its start; search all of it
+/// with the deep search jobs (5d).
+const EARLIER_SEARCH: u64 = 64 * 1024 * 1024;
+
+/// FAT and exFAT boot sectors in the gaps between partitions, as volumes of their own.
+fn earlier(src: &Arc<dyn ByteSource>, out: &mut Listing) -> io::Result<()> {
+    let gaps: Vec<(String, u64, u64)> = out
+        .volumes
+        .iter()
+        .filter(|v| v.id.starts_with("gap"))
+        .map(|v| (v.id.clone(), v.start, v.len))
+        .collect();
+    let mut sector = [0u8; 512];
+    for (gap, start, len) in gaps {
+        for at in (start..start + len.min(EARLIER_SEARCH)).step_by(512) {
+            if src.read_at(at, &mut sector)? < 512
+                || sector[510..512] != [0x55, 0xAA]
+                || !matches!(sector[0], 0xEB | 0xE9)
+            {
+                continue;
+            }
+            let mut head = vec![0u8; HEAD_LEN.min((src.len() - at) as usize)];
+            src.read_exact_at(at, &mut head)?;
+            let content = detect(&head);
+            if !matches!(
+                content,
+                Content::Fat12 | Content::Fat16 | Content::Fat32 | Content::ExFat
+            ) {
+                continue;
+            }
+            let claimed = claimed_len(&sector, content);
+            let vlen = claimed.min(src.len() - at);
+            if vlen == 0 {
+                continue;
+            }
+            let n = out
+                .volumes
+                .iter()
+                .filter(|v| v.id.starts_with("earlier"))
+                .count()
+                + 1;
+            let id = format!("earlier{n}");
+            let view: Arc<dyn ByteSource> = Arc::new(ExtentSource::slice(
+                src.clone(),
+                at,
+                vlen,
+                src.locator().child("volume.earlier", &n.to_string()),
+            )?);
+            let oem = String::from_utf8_lossy(&sector[3..11])
+                .trim_end()
+                .to_string();
+            out.volumes.push(Volume {
+                id,
+                start: at,
+                len: vlen,
+                description: format!(
+                    "earlier file system: boot sector in {gap} at sector {} ({oem})",
+                    at / 512
+                ),
+                content,
+                view,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The bytes a FAT or exFAT boot sector says its volume has.
+fn claimed_len(b: &[u8], content: Content) -> u64 {
+    let le16 = |o: usize| u64::from(u16::from_le_bytes([b[o], b[o + 1]]));
+    let le32 = |o: usize| u64::from(u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]));
+    if content == Content::ExFat {
+        let sectors = u64::from_le_bytes(b[72..80].try_into().expect("eight bytes"));
+        return sectors.saturating_mul(1u64 << b[108].min(12));
+    }
+    let sectors = if le16(19) != 0 { le16(19) } else { le32(32) };
+    sectors.saturating_mul(le16(11))
 }
 
 fn walk(src: &Arc<dyn ByteSource>, base: u64, prefix: &str, out: &mut Listing) -> io::Result<()> {
@@ -205,6 +292,24 @@ mod tests {
     }
 
     /// I8: LoneWolf's four GPT partitions match `mmls` (start and length in sectors).
+    #[test]
+    fn the_sd_card_has_an_earlier_fat16_in_its_gap() {
+        let Some(sd) = open(PathBuf::from(
+            "/mnt/hgfs/VM_sharedFolder/DF/Gemacht/prvt/s3-mini-sd.E01",
+        )) else {
+            return;
+        };
+        let l = list(sd).unwrap();
+        assert_eq!(
+            ids(&l),
+            [
+                ("gap1".into(), 0, 2048, Content::Unknown),
+                ("earlier1".into(), 135, 3_858_489, Content::Fat16),
+                ("1".into(), 2048, 3_860_480, Content::Fat16),
+            ]
+        );
+    }
+
     #[test]
     fn lonewolf_gpt_matches_mmls() {
         let dir = PathBuf::from("/mnt/hgfs/VM_sharedFolder/DF/various/LoneWolf");

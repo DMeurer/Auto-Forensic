@@ -230,3 +230,76 @@ fn the_sd_cards_file_system_has_no_orphans() {
         .count();
     assert_eq!(orphans, 0);
 }
+
+/// U8 on the Android SD card: the gap before Android's FAT16 (sector 2048) still holds the
+/// boot sector, FATs and root folder of the FAT16 Windows made at sector 135. Read as a volume
+/// of its own it gives the card's earlier folders with their paths (`/DCIM/Camera`, `/WhatsApp`),
+/// 4,560 entries, among them 4,415 of the 4,426 orphans TSK lists flat (the other 11 have
+/// garbage names). Its live photos read whole, where TSK reads them 1,408 sectors off; files the
+/// current FAT16 has written over are marked.
+#[test]
+fn the_sd_card_keeps_an_earlier_fat16() {
+    let file = PathBuf::from("/mnt/hgfs/VM_sharedFolder/DF/Gemacht/prvt/s3-mini-sd.E01");
+    if !file.is_file() {
+        return;
+    }
+    let img: Arc<dyn ByteSource> =
+        Arc::from(af_host::ewf::open_image(&[file], Locator::root("source.image", "sd")).unwrap());
+    let vols = af_host::volumes::list(img).unwrap();
+    let old = vols.volumes.iter().find(|v| v.id == "earlier1").unwrap();
+    assert_eq!((old.start, old.content.name()), (135 * 512, "fat16"));
+    assert!(
+        old.description
+            .ends_with("boot sector in gap1 at sector 135 (MSDOS5.0)")
+    );
+    let now = vols.volumes.iter().find(|v| v.id == "1").unwrap();
+    let over: Vec<(u64, u64)> = af_fs_fat::used_ranges(now.view.clone())
+        .unwrap()
+        .into_iter()
+        .map(|(at, len)| (now.start + at - old.start, len))
+        .collect();
+    let fs = Fat::open_earlier(old.view.clone(), &over).unwrap();
+    let report = check(&fs).unwrap();
+    assert!(report.problems.is_empty(), "{:#?}", report.problems);
+    let entries: Vec<_> = fs.all().map(Result::unwrap).collect();
+    assert_eq!(entries.len(), 4_561, "the root and 4,560 entries");
+    // Below its root, nothing of it is allocated now.
+    assert!(
+        entries
+            .iter()
+            .filter(|e| e.id != fs.root())
+            .all(|e| !e.allocated)
+    );
+    let attr = |e: &af_core::fs::Entry, k: &str| {
+        e.attrs
+            .iter()
+            .find(|(n, _)| n.as_str() == k)
+            .map(|(_, v)| v.clone())
+    };
+    let photo = entries
+        .iter()
+        .find(|e| {
+            paths(&fs, e)
+                .unwrap()
+                .iter()
+                .any(|p| p.display() == "/DCIM/Camera/20120319_223541.jpg")
+        })
+        .unwrap();
+    assert_eq!(attr(photo, "fat.earlier_state").as_deref(), Some("live"));
+    let src = fs.open(&photo.id, &StreamName::Default).unwrap().unwrap();
+    let mut data = vec![0u8; src.len() as usize];
+    src.read_exact_at(0, &mut data).unwrap();
+    // A whole JPEG: start and end marker, then the zeros the camera padded it with.
+    let end = data.windows(2).rposition(|w| w == [0xFF, 0xD9]).unwrap();
+    assert_eq!(&data[..2], [0xFF, 0xD8]);
+    assert!(
+        data[end + 2..].iter().all(|&b| b == 0),
+        "{} bytes after the end",
+        data.len() - end
+    );
+    let overwritten = entries
+        .iter()
+        .filter(|e| attr(e, "fat.overwritten_by_current").is_some())
+        .count();
+    assert_eq!(overwritten, 6);
+}

@@ -513,10 +513,10 @@ pub(crate) fn file_systems(s: &SourceInfo) -> io::Result<FileSystems> {
         }
         "image" | "device" => {
             let img: Arc<dyn ByteSource> = Arc::from(af_host::ewf::open_image(&s.files, root)?);
-            Ok(af_host::volumes::list(img)?
-                .volumes
-                .into_iter()
-                .filter_map(|v| Some((v.view.locator().clone(), open_fs(&v)?.ok()?)))
+            let all = af_host::volumes::list(img)?.volumes;
+            Ok(all
+                .iter()
+                .filter_map(|v| Some((v.view.locator().clone(), open_fs(v, &all)?.ok()?)))
                 .collect())
         }
         _ => Ok(vec![]),
@@ -525,14 +525,51 @@ pub(crate) fn file_systems(s: &SourceInfo) -> io::Result<FileSystems> {
 
 /// The file system on a volume: `None` when this build has no reader for its content, else
 /// whether the reader opened it. `af status` reports the same answer as coverage.
-pub(crate) fn open_fs(v: &af_host::volumes::Volume) -> Option<io::Result<Box<dyn FileSystem>>> {
+/// `all` is the source's whole listing: an earlier file system (U8) is checked against what the
+/// volumes made on top of it have written over.
+pub(crate) fn open_fs(
+    v: &af_host::volumes::Volume,
+    all: &[af_host::volumes::Volume],
+) -> Option<io::Result<Box<dyn FileSystem>>> {
     match v.content.name() {
         "ntfs" => Some(Ntfs::open(v.view.clone()).map(|fs| Box::new(fs) as Box<dyn FileSystem>)),
-        "fat12" | "fat16" | "fat32" | "exfat" => {
-            Some(Fat::open(v.view.clone()).map(|fs| Box::new(fs) as Box<dyn FileSystem>))
-        }
+        "fat12" | "fat16" | "fat32" | "exfat" => Some(
+            if v.id.starts_with("earlier") {
+                Fat::open_earlier(v.view.clone(), &written_over(v, all))
+            } else {
+                Fat::open(v.view.clone())
+            }
+            .map(|fs| Box::new(fs) as Box<dyn FileSystem>),
+        ),
         _ => None,
     }
+}
+
+/// The byte ranges of `earlier` (from its start) that the current volumes over it use.
+/// shortcut: only FAT and exFAT volumes on top are counted; an NTFS one needs its bitmap read.
+fn written_over(
+    earlier: &af_host::volumes::Volume,
+    all: &[af_host::volumes::Volume],
+) -> Vec<(u64, u64)> {
+    let (start, end) = (earlier.start, earlier.start + earlier.len);
+    let mut out = vec![];
+    for w in all {
+        let current = !w.id.starts_with("earlier") && !w.id.starts_with("gap");
+        if !current || w.start >= end || w.start + w.len <= start {
+            continue;
+        }
+        if !matches!(w.content.name(), "fat12" | "fat16" | "fat32" | "exfat") {
+            continue;
+        }
+        let Ok(used) = af_fs_fat::used_ranges(w.view.clone()) else {
+            continue;
+        };
+        out.extend(used.into_iter().filter_map(|(off, len)| {
+            let at = (w.start + off).checked_sub(start)?;
+            Some((at, len))
+        }));
+    }
+    out
 }
 
 pub fn folder_locator_path(path: &ViewPath) -> String {
