@@ -56,6 +56,8 @@ pub struct Fat {
     earlier: bool,
     /// For an earlier file system: the byte ranges the current ones use, sorted.
     written_over: Vec<(u64, u64)>,
+    /// The boot sector's OEM name and what its boot code says, on the root entry for U9.
+    boot: Vec<(Kind, String)>,
 }
 
 /// Who holds a deleted file's clusters now.
@@ -183,6 +185,31 @@ fn exfat_time(role: TimeRole, r: &RawTimestamp) -> Time {
     }
 }
 
+/// The boot sector's OEM name (`fat.oem_name`, who formatted it says `MSDOS5.0`, `mkfs.fat`,
+/// `android`) and the text in its boot code (`fat.boot_code`: Windows' `BOOTMGR` messages,
+/// mkfs.fat's "This is not a bootable disk"), or `empty` when the code is all zeros (exfatprogs).
+fn boot_attrs(boot: &[u8], variant: FatVariant) -> Vec<(Kind, String)> {
+    let code = match variant {
+        FatVariant::ExFat => boot.get(120..510),
+        FatVariant::Fat32 => boot.get(90..510),
+        _ => boot.get(62..510),
+    }
+    .unwrap_or_default();
+    let text = if code.iter().all(|&b| b == 0) {
+        "empty".to_string()
+    } else {
+        code.split(|b| !(0x20..0x7f).contains(b))
+            .filter(|run| run.len() >= 6)
+            .map(|run| String::from_utf8_lossy(run).trim().to_string())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let oem = String::from_utf8_lossy(boot.get(3..11).unwrap_or_default())
+        .trim_end()
+        .to_string();
+    vec![(kind("fat.oem_name"), oem), (kind("fat.boot_code"), text)]
+}
+
 /// The boot sector's volume serial as eight hex digits, and its label unless it is the
 /// `NO NAME` placeholder (exFAT keeps its label in the root folder instead).
 fn boot_fields(boot: &[u8], variant: FatVariant) -> (Option<String>, Option<String>) {
@@ -255,6 +282,7 @@ impl Fat {
             reuse: HashMap::new(),
             earlier: false,
             written_over: vec![],
+            boot: boot_attrs(&boot, variant),
         };
         let root = fat.fs.read_dir(fat::FileId::Root).map_err(err)?;
         // The root's entries name it by its first cluster (or FAT12/16's fixed-root marker).
@@ -586,7 +614,7 @@ impl Fat {
             allocated: true,
             recovered: None,
             streams: vec![],
-            attrs: vec![],
+            attrs: self.boot.clone(),
         }
     }
 }
