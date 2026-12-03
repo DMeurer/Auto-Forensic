@@ -15,6 +15,10 @@ One crate per file format, named `af-fmt-<format>`. A format crate takes bytes (
 
 The first three were found by the `regf` fuzz target (`fuzz/`, I25), the last by comparing with yarp (R4). To fix the next finding locally, add `[patch."https://github.com/DMeurer/notatin"] notatin = { path = "../../notatin" }` to `fuzz/Cargo.toml` while working, and don't commit it.
 
+## `af-fmt-jumplist`
+
+Jump Lists (U11). Automatic destinations are compound files, read with `cfb` (MIT, your choice): the `DestList` stream (versions 1, and 3 and 4 from Windows 10) and one shortcut stream per entry, parsed by `af-fmt-lnk`, whose `droids` also reads the DestList's machine and droids. Custom destinations are shortcuts back to back, found by their header as JLECmd finds them. Not yet: the `DestListPropertyStore` stream, and JLECmd's names for known folders (`knownfolder:{…} ==> Downloads`), which U12 needs as well.
+
 ## `af-fmt-usn`
 
 The change journal (`$UsnJrnl:$J`) on `ntfs-core`'s reader from our fork (the same pin as `af-fs-ntfs`, see `fs/README.md`), plus parent paths rewound through the journal as MFTECmd does (M5). `ntfs-core` keeps no time it can't express (zero, negative, before 1970); such a record has no time here.

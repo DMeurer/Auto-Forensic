@@ -176,6 +176,9 @@ impl OsProfile for WindowsProfile {
         tops.push(MemVolume::path("ProgramData/Microsoft/Windows/Start Menu"));
         let user_file = |n: &str| match n.to_lowercase().as_str() {
             n if n.ends_with(".lnk") => Some("windows.lnk"),
+            // U11: Jump Lists, in Recent's AutomaticDestinations and CustomDestinations.
+            n if n.ends_with(".automaticdestinations-ms") => Some("windows.jumplist.automatic"),
+            n if n.ends_with(".customdestinations-ms") => Some("windows.jumplist.custom"),
             "history" => Some("browser.chromium.history"),
             "places.sqlite" => Some("browser.firefox.places"),
             "history-journal" | "history-wal" | "places.sqlite-wal" | "places.sqlite-journal" => {

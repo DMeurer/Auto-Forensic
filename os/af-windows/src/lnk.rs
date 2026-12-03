@@ -84,38 +84,7 @@ impl Plugin for Shortcuts {
             };
             let source_text = a.source.to_string();
             let record = record_id(&source_text, &a.locator);
-            let target = match (&link.local_path, &link.network, &link.common_path) {
-                (Some(p), _, suffix) => Some(format!("{p}{}", suffix.as_deref().unwrap_or(""))),
-                (None, Some(net), suffix) => net.net_name.as_ref().map(|n| match suffix {
-                    Some(s) => format!("{n}\\{s}"),
-                    None => n.clone(),
-                }),
-                (None, None, _) => None,
-            };
-            let attrs = serde_json::json!({
-                "target": target,
-                "environment": link.environment,
-                "size": link.size,
-                "attributes": link.attributes,
-                "drive_type": link.volume.as_ref().map(|v| drive_type(v.drive_type)),
-                "volume_serial": link.volume.as_ref().map(|v| format!("{:08X}", v.serial)),
-                "volume_label": link.volume.as_ref().and_then(|v| v.label.clone()),
-                "network_share": link.network.as_ref().and_then(|n| n.net_name.clone()),
-                "network_drive": link.network.as_ref().and_then(|n| n.device_name.clone()),
-                "name": link.name,
-                "relative_path": link.relative_path,
-                "working_dir": link.working_dir,
-                "arguments": link.arguments,
-                "icon_location": link.icon_location,
-                "target_mft_entry": link.target_mft.map(|(e, _)| e),
-                "target_mft_sequence": link.target_mft.map(|(_, s)| s),
-                "machine_id": link.tracker.as_ref().map(|t| t.machine_id.clone()),
-                "mac": link.tracker.as_ref().and_then(|t| t.mac.clone()),
-                "volume_droid": link.tracker.as_ref().map(|t| t.volume_droid.clone()),
-                "file_droid": link.tracker.as_ref().map(|t| t.file_droid.clone()),
-                "volume_droid_birth": link.tracker.as_ref().map(|t| t.volume_droid_birth.clone()),
-                "file_droid_birth": link.tracker.as_ref().map(|t| t.file_droid_birth.clone()),
-            });
+            let attrs = link_attrs(&link);
             ctx.sink.record(
                 &id,
                 ctx.system.id,
@@ -128,15 +97,7 @@ impl Plugin for Shortcuts {
                     span: None,
                 },
             );
-            let times = [
-                link.created,
-                link.modified,
-                link.accessed,
-                link.tracker
-                    .as_ref()
-                    .and_then(|t| t.droid_created)
-                    .unwrap_or(0),
-            ];
+            let times = link_times(&link);
             for ((kind, meaning), ticks) in kinds.iter().zip(times).filter(|(_, t)| *t != 0) {
                 ctx.sink.event(
                     &id,
@@ -157,6 +118,55 @@ impl Plugin for Shortcuts {
         }
         Outcome::Ok(n)
     }
+}
+
+/// A shortcut's fields as a record's attributes, shared with Jump List entries (U11).
+pub(crate) fn link_attrs(link: &af_fmt_lnk::Link) -> serde_json::Value {
+    let target = match (&link.local_path, &link.network, &link.common_path) {
+        (Some(p), _, suffix) => Some(format!("{p}{}", suffix.as_deref().unwrap_or(""))),
+        (None, Some(net), suffix) => net.net_name.as_ref().map(|n| match suffix {
+            Some(s) => format!("{n}\\{s}"),
+            None => n.clone(),
+        }),
+        (None, None, _) => None,
+    };
+    serde_json::json!({
+        "target": target,
+        "environment": link.environment,
+        "size": link.size,
+        "attributes": link.attributes,
+        "drive_type": link.volume.as_ref().map(|v| drive_type(v.drive_type)),
+        "volume_serial": link.volume.as_ref().map(|v| format!("{:08X}", v.serial)),
+        "volume_label": link.volume.as_ref().and_then(|v| v.label.clone()),
+        "network_share": link.network.as_ref().and_then(|n| n.net_name.clone()),
+        "network_drive": link.network.as_ref().and_then(|n| n.device_name.clone()),
+        "name": link.name,
+        "relative_path": link.relative_path,
+        "working_dir": link.working_dir,
+        "arguments": link.arguments,
+        "icon_location": link.icon_location,
+        "target_mft_entry": link.target_mft.map(|(e, _)| e),
+        "target_mft_sequence": link.target_mft.map(|(_, s)| s),
+        "machine_id": link.tracker.as_ref().map(|t| t.machine_id.clone()),
+        "mac": link.tracker.as_ref().and_then(|t| t.mac.clone()),
+        "volume_droid": link.tracker.as_ref().map(|t| t.volume_droid.clone()),
+        "file_droid": link.tracker.as_ref().map(|t| t.file_droid.clone()),
+        "volume_droid_birth": link.tracker.as_ref().map(|t| t.volume_droid_birth.clone()),
+        "file_droid_birth": link.tracker.as_ref().map(|t| t.file_droid_birth.clone()),
+    })
+}
+
+/// The times a shortcut stores, in the order of [`EVENTS`]; 0 is none.
+pub(crate) fn link_times(link: &af_fmt_lnk::Link) -> [u64; 4] {
+    [
+        link.created,
+        link.modified,
+        link.accessed,
+        link.tracker
+            .as_ref()
+            .and_then(|t| t.droid_created)
+            .unwrap_or(0),
+    ]
 }
 
 /// `DRIVE_*` as a word.

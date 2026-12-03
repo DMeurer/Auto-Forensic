@@ -265,18 +265,35 @@ fn tracker(b: Bytes<'_>) -> Result<Tracker, String> {
             .try_into()
             .map_err(|_| "short GUID".to_string())
     };
-    let file = guid(0x30)?;
+    Ok(droids(
+        b.get(0x10, 16)?,
+        &guid(0x20)?,
+        &guid(0x30)?,
+        &guid(0x40)?,
+        &guid(0x50)?,
+    ))
+}
+
+/// A tracker from its parts, as the link tracker block and a Jump List's DestList store them:
+/// the machine's NetBIOS name and the volume and file droids, now and at birth.
+pub fn droids(
+    machine: &[u8],
+    volume: &[u8; 16],
+    file: &[u8; 16],
+    volume_birth: &[u8; 16],
+    file_birth: &[u8; 16],
+) -> Tracker {
     // A version 1 GUID: the time and the node (the MAC address) of the machine that made it.
     let v1 = file[7] >> 4 == 1;
     let time = u64::from(u32::from_le_bytes([file[0], file[1], file[2], file[3]]))
         | u64::from(u16::from_le_bytes([file[4], file[5]])) << 32
         | u64::from(u16::from_le_bytes([file[6], file[7]]) & 0x0FFF) << 48;
-    Ok(Tracker {
-        machine_id: ansi(b.get(0x10, 16)?),
-        volume_droid: guid_text(&guid(0x20)?),
-        file_droid: guid_text(&file),
-        volume_droid_birth: guid_text(&guid(0x40)?),
-        file_droid_birth: guid_text(&guid(0x50)?),
+    Tracker {
+        machine_id: ansi(machine),
+        volume_droid: guid_text(volume),
+        file_droid: guid_text(file),
+        volume_droid_birth: guid_text(volume_birth),
+        file_droid_birth: guid_text(file_birth),
         mac: v1.then(|| {
             file[10..]
                 .iter()
@@ -285,7 +302,7 @@ fn tracker(b: Bytes<'_>) -> Result<Tracker, String> {
                 .join(":")
         }),
         droid_created: v1.then(|| time.checked_sub(UUID_TO_FILETIME)).flatten(),
-    })
+    }
 }
 
 /// A GUID as `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, lowercase.

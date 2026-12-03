@@ -31,6 +31,7 @@ af status ~/cases/case1
      | Event log (`.evtx`) | `windows.evtx` |
      | Prefetch (`.pf`) | `windows.prefetch` |
      | Shortcut (`.lnk`) | `windows.lnk` |
+     | Jump List (`.automaticDestinations-ms`, `.customDestinations-ms`) | `windows.jumplist.automatic`, `windows.jumplist.custom` |
      | `$MFT` | `windows.mft` |
      | `$UsnJrnl:$J` | `windows.usn` |
      | A hive it doesn't recognise | `windows.hive.system`, `.software`, `.sam`, `.security`, `.ntuser`, `.usrclass`, `.amcache` |
@@ -81,6 +82,7 @@ af group show PROJECT GROUP_ID
 
 - **Earlier file systems:** when a card or stick was partitioned again, the space before the new partition may still hold the old file system's boot sector. `af` lists it as a volume of its own (`earlier1`), reads it as it was, with every entry marked as no longer allocated, and marks files the current file system has written over.
 - **Deleted files on FAT and exFAT** are read as contiguous clusters up to their size, as TSK does. When their clusters belong to another file now, a link says so: "moved to" when a live file has the same first cluster and size (Windows moves a file within a stick by writing a new entry and deleting the old one), "overwritten by" when a later file took some or all of them.
+- **Jump Lists** (each user's `Recent\AutomaticDestinations` and `CustomDestinations`) give one `windows.jumplist.entry` record per entry, with its app ID, its shortcut's fields and, for automatic lists, the path, place in the list, pin and use count. Events: when an entry was last used (`windows.jumplist.last_used`) and the target times its shortcut stores. On the exam image every value equals JLECmd's.
 - **Free space and slack on FAT and exFAT** are files of their own: `/<unallocated>` holds every free cluster in order (as TSK's `blkls`; not yet on exFAT), and `/<slack>/<path>` the bytes after a live file's end up to its last cluster's end. They have no times, so they make no events.
 - **Who formatted and used a stick:** `af facts <project> --kind fs. --all` lists, for each FAT or exFAT volume, `fs.formatted_by` (from the boot sector's OEM name and boot code: Windows, Linux, Android, macOS) and `fs.used_by` (from folders systems leave in the root, deleted ones too: `System Volume Information`, `.Trash-1000`, `.Spotlight-V100`, `LOST.DIR`), each with its reasons. Cameras and phones may write `MSDOS5.0` as well, so an OEM name alone is a hint.
 - **Tags and comments** work on events, groups and facts.

@@ -22,6 +22,7 @@ const PLUGINS: &[&dyn Plugin] = &[
     &af_windows::evtx::EventLogs,
     &af_windows::prefetch::Prefetch,
     &af_windows::lnk::Shortcuts,
+    &af_windows::jumplist::JumpLists,
     &af_windows::recyclebin::RecycleBin,
     &af_windows::tasks::Tasks,
     &af_windows::browser::BrowserHistory,

@@ -18,6 +18,7 @@ pub mod evtx;
 pub mod evtx_map;
 pub mod file_groups;
 pub mod host;
+pub mod jumplist;
 pub mod lnk;
 pub mod logons;
 pub mod loose;
