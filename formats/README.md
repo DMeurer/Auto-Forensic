@@ -17,7 +17,11 @@ The first three were found by the `regf` fuzz target (`fuzz/`, I25), the last by
 
 ## `af-fmt-jumplist`
 
-Jump Lists (U11). Automatic destinations are compound files, read with `cfb` (MIT, your choice): the `DestList` stream (versions 1, and 3 and 4 from Windows 10) and one shortcut stream per entry, parsed by `af-fmt-lnk`, whose `droids` also reads the DestList's machine and droids. Custom destinations are shortcuts back to back, found by their header as JLECmd finds them. Not yet: the `DestListPropertyStore` stream, and JLECmd's names for known folders (`knownfolder:{…} ==> Downloads`), which U12 needs as well.
+Jump Lists (U11). Automatic destinations are compound files, read with `cfb` (MIT, your choice): the `DestList` stream (versions 1, and 3 and 4 from Windows 10) and one shortcut stream per entry, parsed by `af-fmt-lnk`, whose `droids` also reads the DestList's machine and droids. Custom destinations are shortcuts back to back, found by their header as JLECmd finds them. `knownfolder:{…}` paths get their folder's name from `af-fmt-shellitem` (`known_folder`). Not yet: the `DestListPropertyStore` stream.
+
+## `af-fmt-shellitem`
+
+Shell items (U12, your choice: our own parser), after libfwsi's documentation: root and This PC folder GUIDs, drives (also Windows 10's users property view layout), file entries with their `BEEF0004` block (created and accessed times, MFT reference from version 7, long name), network locations, control panel categories and items, `CFSF` delegate folders and property-store display names. `known` names folder and control panel GUIDs as SBECmd and JLECmd show them; it holds the common ones only. On exFAT and FAT a file entry's `BEEF0004` has no MFT reference (sequence 0), so none is given. Not yet: names of search-result items (`CLSID_SearchFolder`), URIs, and `af-fmt-lnk` using it for a shortcut's target path.
 
 ## `af-fmt-usn`
 

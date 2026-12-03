@@ -1,0 +1,11 @@
+[package]
+name = "af-fmt-shellitem"
+description = "Windows shell items (shellbags, shortcut ID lists) from bytes: folders, drives, file entries with their times and MFT reference, control panel items, delegate folders and property-store names."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

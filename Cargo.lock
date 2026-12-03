@@ -90,6 +90,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "af-fmt-shellitem"
+version = "0.0.0"
+
+[[package]]
 name = "af-fmt-usn"
 version = "0.0.0"
 dependencies = [
@@ -177,6 +181,7 @@ dependencies = [
  "af-fmt-mft",
  "af-fmt-prefetch",
  "af-fmt-regf",
+ "af-fmt-shellitem",
  "af-fmt-usn",
  "regex",
  "roxmltree",

@@ -157,6 +157,19 @@ impl FakeRegistry {
         self
     }
 
+    /// Sets when a key (created if missing) was last written.
+    pub fn set_written_in(&mut self, hive: &HiveId, key: &str, at: Time) -> &mut Self {
+        let path = Self::path(key);
+        self.ensure(hive, &path);
+        if let Some(k) = self
+            .keys
+            .get_mut(&(hive.clone(), path.key(CasePolicy::Insensitive)))
+        {
+            k.last_written = Some(at);
+        }
+        self
+    }
+
     /// Says which file a machine hive came from, for [`Registry::origin`].
     pub fn set_origin(&mut self, hive: &str, source: SourceId, locator: Locator) -> &mut Self {
         let hive = HiveId::machine(Kind::new(hive).expect("hive ID is a namespaced name"));

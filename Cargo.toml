@@ -17,6 +17,7 @@ af-host = { path = "crates/af-host" }
 af-store = { path = "crates/af-store" }
 af-windows = { path = "os/af-windows" }
 af-fmt-regf = { path = "formats/af-fmt-regf" }
+af-fmt-shellitem = { path = "formats/af-fmt-shellitem" }
 af-fmt-browser = { path = "formats/af-fmt-browser" }
 af-fmt-evtx = { path = "formats/af-fmt-evtx" }
 af-fmt-jumplist = { path = "formats/af-fmt-jumplist" }

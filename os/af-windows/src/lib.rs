@@ -35,6 +35,7 @@ pub mod registry_timeline;
 pub mod sam;
 pub mod same_file;
 pub mod sessions;
+pub mod shellbags;
 pub mod tasks;
 pub mod usb;
 pub mod usb_connections;

@@ -19,6 +19,7 @@ af-fmt-usn.workspace = true
 # Scheduled task XML (X4, the user's choice): a read-only tree, pure Rust, no dependencies.
 roxmltree = "0.20"
 af-fmt-regf.workspace = true
+af-fmt-shellitem.workspace = true
 # YAML for event log maps (E3; user's choice): pure Rust, built not to panic, with budgets
 # against hostile input.
 serde = { version = "1", features = ["derive"] }

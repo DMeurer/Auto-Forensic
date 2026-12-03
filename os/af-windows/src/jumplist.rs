@@ -146,6 +146,11 @@ fn automatic(data: &[u8]) -> Result<Vec<Found>, String> {
                 "entry_number": e.number,
                 "mru": e.mru,
                 "path": e.path,
+                // `knownfolder:{GUID}` named, as JLECmd appends it (`==> Downloads`).
+                "known_folder": e
+                    .path
+                    .strip_prefix("knownfolder:")
+                    .and_then(af_fmt_shellitem::known),
                 "pinned": e.pinned,
                 "interactions": e.interactions,
                 "hostname": t.machine_id,

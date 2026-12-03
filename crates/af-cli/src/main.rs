@@ -32,6 +32,7 @@ const PLUGINS: &[&dyn Plugin] = &[
     &af_windows::autoruns::RunKeys,
     &af_windows::autoruns::Services,
     &af_windows::bam::Bam,
+    &af_windows::shellbags::Shellbags,
     &af_windows::sam::Sam,
     &af_windows::usb::Usb,
     &af_windows::mft::Mft,

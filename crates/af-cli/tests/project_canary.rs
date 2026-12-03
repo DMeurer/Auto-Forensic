@@ -101,9 +101,9 @@ fn project_canary() {
     af(&["source", "add", c, &system]);
     af(&["source", "add", c, &ntuser]);
     let first = af(&["run", c]);
-    // The hive, key-time, host, network, Run key, service, BAM, SAM and USB plugins on both
-    // systems, and the profile plugin where an NTUSER.DAT is.
-    assert!(first.contains("19 extracted"), "{first}");
+    // The hive, key-time, host, network, Run key, service, BAM, shellbag, SAM and USB plugins
+    // on both systems, and the profile plugin where an NTUSER.DAT is.
+    assert!(first.contains("21 extracted"), "{first}");
 
     // L6: a hive's root-written event and its root keys are one group, not a link per key.
     let hive_groups = groups(&db);
@@ -207,8 +207,8 @@ fn project_canary() {
     af(&["source", "add", c, &software]);
     let second = af(&["run", c]);
     assert!(
-        second.contains("9 extracted"),
-        "only the new hive is read, by the nine registry plugins: {second}"
+        second.contains("10 extracted"),
+        "only the new hive is read, by the ten registry plugins: {second}"
     );
 
     let s = Store::open_read_only(&db).unwrap();
