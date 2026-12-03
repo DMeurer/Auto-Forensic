@@ -22,7 +22,7 @@ fn main() {
         {
             writeln!(
                 out,
-                "{}	{}	{}	{:?}	{}",
+                "{}\t{}\t{}\t{:?}\t{}",
                 v.id, v.start, v.len, v.content, v.description
             )
             .expect("stdout");
