@@ -47,7 +47,7 @@ pub fn list(src: Arc<dyn ByteSource>) -> io::Result<Listing> {
 
 /// How far into a gap the search for an earlier boot sector goes: tables leave at most a few
 /// MiB before the first partition.
-/// shortcut: a large unpartitioned stretch is searched only at its start; search all of it
+/// shortcut(AF-51): a large unpartitioned stretch is searched only at its start; search all of it
 /// with the deep search jobs (5d).
 const EARLIER_SEARCH: u64 = 64 * 1024 * 1024;
 

@@ -546,7 +546,7 @@ pub(crate) fn open_fs(
 }
 
 /// The byte ranges of `earlier` (from its start) that the current volumes over it use.
-/// shortcut: only FAT and exFAT volumes on top are counted; an NTFS one needs its bitmap read.
+/// shortcut(AF-36): only FAT and exFAT volumes on top are counted; an NTFS one needs its bitmap read.
 fn written_over(
     earlier: &af_host::volumes::Volume,
     all: &[af_host::volumes::Volume],

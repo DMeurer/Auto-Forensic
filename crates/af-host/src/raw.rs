@@ -76,7 +76,7 @@ impl ByteSource for RawImage {
             f.seek(SeekFrom::Start(offset - start))?;
             return f.read(&mut buf[..want]);
         }
-        // shortcut: a fresh bounce buffer per read; reuse one if device reads show up in profiles.
+        // shortcut(AF-34): a fresh bounce buffer per read; reuse one if device reads show up in profiles.
         let a = self.align;
         let base = (offset - start) / a * a;
         let skip = (offset - start - base) as usize;

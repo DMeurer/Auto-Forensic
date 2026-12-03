@@ -167,7 +167,7 @@ fn is_extended(kind: u8) -> bool {
     matches!(kind, 0x05 | 0x0f | 0x85)
 }
 
-// shortcut: MBR sectors are taken as 512 bytes; 4Kn disks with an MBR would list wrong offsets, upgrade when one turns up.
+// shortcut(AF-41): MBR sectors are taken as 512 bytes; 4Kn disks with an MBR would list wrong offsets, upgrade when one turns up.
 fn mbr_parts(
     d: &mut Disk<'_, '_>,
     m: &[u8],

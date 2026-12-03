@@ -169,7 +169,7 @@ impl FileSystem for Archive {
                 loc,
             )?))),
             How::Deflate { crc } => {
-                // shortcut: a deflated member costs its packed and full size in memory; stream it
+                // shortcut(AF-42): a deflated member costs its packed and full size in memory; stream it
                 // if big members (a KAPE `$MFT`) need it.
                 let mut packed = vec![0; m.packed as usize];
                 self.src.read_exact_at(m.offset, &mut packed)?;

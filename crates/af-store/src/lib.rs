@@ -54,7 +54,7 @@ pub mod system;
 pub use duckdb::Error;
 
 /// The tables. `attrs` is VARCHAR holding JSON text.
-// shortcut: JSON as VARCHAR, not the JSON type, so the json extension isn't compiled in; switch when queries need json functions.
+// shortcut(AF-35): JSON as VARCHAR, not the JSON type, so the json extension isn't compiled in; switch when queries need json functions.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS project (
     name VARCHAR NOT NULL,

@@ -31,3 +31,7 @@ cargo xtask check
 ```
 
 The toolchain is pinned in `rust-toolchain.toml`; rustup installs it on first use.
+
+## Tasks
+
+Open tasks and todos are tracked in a Vikunja project (identifier `AF`), not in the repository. Known limits in the code are marked `shortcut(AF-n): <the limit>, <when to lift it>`, where `AF-n` is the task for it.

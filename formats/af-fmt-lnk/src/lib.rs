@@ -331,7 +331,7 @@ fn utf16(b: &[u8]) -> String {
 }
 
 /// The system's ANSI code page up to the first NUL, read as Latin-1.
-// shortcut: Latin-1 differs from Windows-1252 in 0x80 to 0x9F, and other code pages more;
+// shortcut(AF-39): Latin-1 differs from Windows-1252 in 0x80 to 0x9F, and other code pages more;
 // read the code page from the image when a non-ASCII ANSI path turns up.
 fn ansi(b: &[u8]) -> String {
     b.iter()

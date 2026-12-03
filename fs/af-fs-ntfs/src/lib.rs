@@ -141,7 +141,7 @@ impl Ntfs {
         let all = if h.is_in_use() {
             self.fs.gather_records(n, &rec).map_err(err)?
         } else {
-            // shortcut: a deleted record's extension records may be reused already, so only the base record is read; upgrade with I20.
+            // shortcut(AF-24): a deleted record's extension records may be reused already, so only the base record is read; upgrade with I20.
             vec![rec]
         };
         Ok(Some((h, all)))
@@ -246,7 +246,7 @@ impl Ntfs {
                         if n != ROOT_RECORD {
                             names.push(EntryName {
                                 parent: file_id(f.parent),
-                                // shortcut: ntfs-core decodes names to String, so an unpaired surrogate is lost; keep raw UTF-16 in the fork when a case needs it.
+                                // shortcut(AF-44): ntfs-core decodes names to String, so an unpaired surrogate is lost; keep raw UTF-16 in the fork when a case needs it.
                                 name: Name::from_text(&f.name, NameKind::Utf16),
                                 kind: kind(ns),
                                 alias: f.namespace == 2,
@@ -469,7 +469,7 @@ impl FileSystem for Ntfs {
             _ if stale => return Ok(None),
             _ => {
                 // Resident or compressed: no one-to-one place on the volume, so read it whole.
-                // shortcut: a compressed file costs its full size in memory; decode per compression unit with I25.
+                // shortcut(AF-45): a compressed file costs its full size in memory; decode per compression unit with I25.
                 let data = self
                     .fs
                     .read_data_by_record(r.record_number, name.as_deref(), u64::MAX)

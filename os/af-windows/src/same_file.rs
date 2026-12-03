@@ -167,7 +167,7 @@ struct Found {
 
 /// Matches shortcuts (volume serial, MFT entry and sequence) and Prefetch files (volume serial
 /// and path) to `fs.entry` records. `volumes` are (serial's low 32 bits in hex, locator).
-/// shortcut: a shortcut to a since-deleted file finds nothing (deletion bumps the sequence);
+/// shortcut(AF-47): a shortcut to a since-deleted file finds nothing (deletion bumps the sequence);
 /// match the deleted entry with sequence + 1 and the same path if analysts miss those.
 fn same_files(
     volumes: &[(String, String)],

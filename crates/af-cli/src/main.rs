@@ -616,7 +616,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     )?;
                 }
                 if s.kind == "loose" {
-                    // shortcut: reads the whole copy; fine for hives, revisit for large loose files.
+                    // shortcut(AF-32): reads the whole copy; fine for hives, revisit for large loose files.
                     let kind = match as_kind {
                         Some(k) => Some(k),
                         None => af_windows::loose::detect(&std::fs::read(&s.files[0])?),

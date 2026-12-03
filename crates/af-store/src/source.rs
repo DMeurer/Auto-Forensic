@@ -655,7 +655,7 @@ fn has_extension(path: &Path, list: &[&str]) -> bool {
 /// The segment files of an image: `x.E01`, `x.E02`, ... or `x.001`, `x.002`, ..., counting up
 /// from the given one while the next file exists, in the same letter case. Other images are one
 /// file.
-// shortcut: two-digit E01-E99 and three-digit 001-999 only; EAA-style segments after E99 come with I5.
+// shortcut(AF-37): two-digit E01-E99 and three-digit 001-999 only; EAA-style segments after E99 come with I5.
 fn segments(path: &Path) -> Vec<PathBuf> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let (prefix, digits) = match ext.as_bytes() {

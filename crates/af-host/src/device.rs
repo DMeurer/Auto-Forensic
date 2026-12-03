@@ -56,7 +56,7 @@ pub(crate) fn drive_len(file: &std::fs::File) -> std::io::Result<u64> {
 
 /// The mounts of `dev` or its partitions (`sdb1`, `loop0p1`, `nvme0n1p2`), as
 /// `(mounted device, mount point)`, from `/proc/mounts`-style text.
-// shortcut: matches device paths only, not /dev/mapper or by-uuid aliases; good enough for sticks.
+// shortcut(AF-33): matches device paths only, not /dev/mapper or by-uuid aliases; good enough for sticks.
 pub fn mounts_of(dev: &str, mounts: &str) -> Vec<(String, String)> {
     mounts
         .lines()

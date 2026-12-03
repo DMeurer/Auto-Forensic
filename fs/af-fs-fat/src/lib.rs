@@ -317,7 +317,7 @@ impl Fat {
     /// first cluster and size is where it was moved (Windows moves within a volume by writing a
     /// new entry and deleting the old one), or renamed when in the same folder. Otherwise every live entry, and every deleted file
     /// written to the volume later (created later), that has one of its clusters wrote over it.
-    /// shortcut: compares every deleted file with every entry; index clusters if a large card
+    /// shortcut(AF-43): compares every deleted file with every entry; index clusters if a large card
     /// gets slow.
     fn reuse_of(&self, nodes: &[Node]) -> HashMap<FileId, Reuse> {
         let g = self.fs.geometry();
@@ -678,7 +678,7 @@ impl Fat {
     /// The free clusters and the sectors after the last cluster as byte ranges, in order, as
     /// TSK's `blkls` gives them. None for exFAT
     /// or an earlier file system.
-    /// shortcut: exFAT keeps its free clusters in its allocation bitmap, which the fork doesn't
+    /// shortcut(AF-22): exFAT keeps its free clusters in its allocation bitmap, which the fork doesn't
     /// read yet; add it with exFAT orphans.
     fn free_ranges(&self) -> Option<Vec<(u64, u64)>> {
         if self.exfat || self.earlier {
@@ -701,7 +701,7 @@ impl Fat {
     }
 
     /// A live file's slack: the bytes after its data up to the end of its last cluster.
-    /// shortcut: deleted files have none, as their clusters are only assumed.
+    /// shortcut(AF-23): deleted files have none, as their clusters are only assumed.
     fn slack(&self, n: &Node) -> Option<(u64, u64)> {
         if n.is_dir || n.is_deleted || self.earlier {
             return None;

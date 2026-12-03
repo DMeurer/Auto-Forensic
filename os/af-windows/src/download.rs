@@ -238,7 +238,7 @@ impl Facts {
         }
         // A loose `$MFT` has no serial: Prefetch's serial for the Windows folder's volume is the
         // system volume's, if it gives exactly one.
-        // shortcut: assumes Windows ran from the volume of its own Windows folder; a second
+        // shortcut(AF-46): assumes Windows ran from the volume of its own Windows folder; a second
         // Windows on another volume of the same system would need its own SystemRoot.
         let pf_attrs: Vec<(u128, &str, Value)> = prefetch
             .iter()

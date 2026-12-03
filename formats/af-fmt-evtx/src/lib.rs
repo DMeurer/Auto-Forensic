@@ -43,7 +43,7 @@ pub struct Record {
 }
 
 /// Reads every record of an event log. `Err` only if the data isn't an event log at all.
-// shortcut: the whole log is in memory (Security logs reach a few hundred MB at most); read
+// shortcut(AF-38): the whole log is in memory (Security logs reach a few hundred MB at most); read
 // through `Read + Seek` if that's ever too much.
 pub fn read(data: Vec<u8>) -> Result<Log, String> {
     let spans = record_spans(&data);

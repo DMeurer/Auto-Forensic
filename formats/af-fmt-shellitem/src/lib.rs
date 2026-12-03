@@ -272,7 +272,7 @@ pub fn known(guid: &str) -> Option<&'static str> {
     KNOWN.iter().find(|(k, _)| *k == g).map(|(_, n)| *n)
 }
 
-/// shortcut: only the folders seen on the course images and common ones; SBECmd's table is
+/// shortcut(AF-40): only the folders seen on the course images and common ones; SBECmd's table is
 /// larger (third-party folders such as Box Sync), so an unknown GUID shows as itself.
 const KNOWN: &[(&str, &str)] = &[
     ("20d04fe0-3aea-1069-a2d8-08002b30309d", "This PC"),
@@ -337,7 +337,7 @@ const CATEGORIES: [&str; 12] = [
     "Mobile PC",
 ];
 
-/// Up to the first NUL, read as Latin-1 (shortcut: the system's ANSI code page differs in
+/// Up to the first NUL, read as Latin-1 (shortcut(AF-39): the system's ANSI code page differs in
 /// 0x80 to 0x9F; read it from the image when a non-ASCII 8.3 name turns up).
 fn ascii(b: &[u8]) -> String {
     b.iter()
