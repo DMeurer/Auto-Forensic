@@ -17,6 +17,8 @@ af-fmt-volume.workspace = true
 ewf = "0.4.10"
 # vmdk-core (Apache-2.0), your choice for D1: VMDK images. No default features.
 vmdk-core = { version = "=0.8.4", default-features = false }
+# vhdx-core (Apache-2.0), D2: VHDX images. No default features.
+vhdx-core = { version = "=0.4.1", default-features = false }
 sha2 = "0.11.1"
 
 [target.'cfg(windows)'.dependencies]

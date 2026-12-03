@@ -52,8 +52,8 @@ impl ByteSource for EwfImage {
     }
 }
 
-/// Opens an image's files as one source: E01 sets through `ewf`, VMDK through `vmdk-core`,
-/// everything else as raw.
+/// Opens an image's files as one source: E01 sets through `ewf`, VMDK and VHDX through their
+/// crates, everything else (fixed VHD included) as raw.
 pub fn open_image(files: &[PathBuf], locator: Locator) -> io::Result<Box<dyn ByteSource>> {
     let is_ewf = files.first().and_then(|f| f.extension()).is_some_and(|e| {
         let e = e.to_string_lossy();
@@ -61,16 +61,31 @@ pub fn open_image(files: &[PathBuf], locator: Locator) -> io::Result<Box<dyn Byt
             && e[..1].eq_ignore_ascii_case("e")
             && e[1..].bytes().all(|b| b.is_ascii_digit())
     });
-    // VMDK by content, as `.vmdk` is also the extension of flat extents that are plain raw.
+    // Virtual disks by content, as `.vmdk` is also the extension of flat extents that are plain
+    // raw, and a fixed VHD is the raw disk with a footer.
     let mut head = [0u8; 21];
-    let vmdk = files.len() == 1
-        && std::fs::File::open(&files[0])
+    let n = match files {
+        [one] => std::fs::File::open(one)
             .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
-            .is_ok_and(|n| crate::vmdk::is_vmdk(&head[..n]));
+            .unwrap_or(0),
+        _ => 0,
+    };
+    let head = &head[..n];
     Ok(if is_ewf {
         Box::new(EwfImage::open(files, locator)?)
-    } else if vmdk {
-        Box::new(crate::vmdk::VmdkImage::open(&files[0], locator)?)
+    } else if crate::virtual_disk::is_vmdk(head) {
+        Box::new(crate::virtual_disk::VirtualDisk::open_vmdk(
+            &files[0], locator,
+        )?)
+    } else if crate::virtual_disk::is_vhdx(head) {
+        Box::new(crate::virtual_disk::VirtualDisk::open_vhdx(
+            &files[0], locator,
+        )?)
+    } else if crate::virtual_disk::is_dynamic_vhd(head) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "dynamic VHD: af doesn't read VHD yet (VHDX is read)",
+        ));
     } else {
         Box::new(crate::raw::RawImage::open(files, locator)?)
     })

@@ -145,6 +145,7 @@ dependencies = [
  "ewf",
  "sha2 0.11.1",
  "tempfile",
+ "vhdx-core",
  "vmdk-core",
  "windows-sys",
 ]
@@ -2567,6 +2568,15 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vhdx-core"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4c7136e2f91e025a113cebc69a67a22852f77091f630f5b8c8d9595bb985122"
+dependencies = [
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "vmdk-core"

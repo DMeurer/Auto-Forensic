@@ -8,7 +8,7 @@
 //! - [`device`]: block and loop devices as live, unhashed sources (I28).
 //! - [`ewf`]: E01 images through the `ewf` crate, and [`ewf::open_image`] for any image (I5).
 //! - [`raw`]: raw and split raw images read as one stream (I4).
-//! - [`vmdk`]: VMware VMDK images through `vmdk-core`, recognised by content (D1).
+//! - [`virtual_disk`]: VMDK and VHDX images through their crates, recognised by content (D1, D2).
 //! - [`volumes`]: partitions, gaps and partitionless disks as views (I7–I10).
 
 pub mod browser;
@@ -17,5 +17,5 @@ pub mod ewf;
 pub mod folder;
 pub mod raw;
 pub mod temp;
-pub mod vmdk;
+pub mod virtual_disk;
 pub mod volumes;
