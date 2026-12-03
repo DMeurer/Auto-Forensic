@@ -30,7 +30,7 @@ name = "af-core"
 version = "0.0.0"
 dependencies = [
  "serde_json",
- "sha2",
+ "sha2 0.11.1",
  "uuid",
 ]
 
@@ -143,8 +143,9 @@ dependencies = [
  "af-core",
  "af-fmt-volume",
  "ewf",
- "sha2",
+ "sha2 0.11.1",
  "tempfile",
+ "vmdk-core",
  "windows-sys",
 ]
 
@@ -166,7 +167,7 @@ dependencies = [
  "af-fs-ntfs",
  "af-host",
  "duckdb",
- "sha2",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -1511,7 +1512,7 @@ dependencies = [
  "flate2",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.11.1",
  "tar",
 ]
 
@@ -2240,6 +2241,17 @@ dependencies = [
 
 [[package]]
 name = "sha2"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
+]
+
+[[package]]
+name = "sha2"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
@@ -2557,6 +2569,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "vmdk-core"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8677c2cd1ebb83ebc1df314a6e0e60450e23a83b61d0f7c11e067706848625cb"
+dependencies = [
+ "flate2",
+ "md-5",
+ "safe-read 0.2.3",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2755,7 +2780,7 @@ dependencies = [
  "af-core",
  "af-host",
  "cargo_metadata",
- "sha2",
+ "sha2 0.11.1",
 ]
 
 [[package]]

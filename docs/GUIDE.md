@@ -23,7 +23,7 @@ af status ~/cases/case1
 
 1. **`af project new DIR`** makes the project. DIR must not exist or must be empty.
 2. **`af source add PROJECT PATH`** adds evidence.
-   - **Images** (`.E01`, `.dd`, `.raw`, `.img`, `.000`, `.001`, `.vmdk`, `.vhd`, `.vhdx`) are referenced in place and opened read-only. `af` hashes them on adding, so a large image takes a while. File systems read: NTFS, and FAT12, FAT16, FAT32 and exFAT (sticks, SD cards, EFI system partitions), deleted files included. FAT times are local time in an unknown zone; exFAT often stores its offset from UTC, which then makes them UTC.
+   - **Images** (`.E01`, `.dd`, `.raw`, `.img`, `.000`, `.001`, `.vmdk`, `.vhd`, `.vhdx`) are referenced in place and opened read-only. VMDK images (sparse, streamOptimized, split, flat with a descriptor, snapshot chains) are read as their virtual disk; for a VMDK made of several files, add the descriptor, and keep its extents beside it (only the file you add is hashed). `af` hashes them on adding, so a large image takes a while. File systems read: NTFS, and FAT12, FAT16, FAT32 and exFAT (sticks, SD cards, EFI system partitions), deleted files included. FAT times are local time in an unknown zone; exFAT often stores its offset from UTC, which then makes them UTC.
    - **Loose files** are copied into the project. Registry hives are recognised by their content. For anything else, name the kind:
 
      | File | `--as` |
