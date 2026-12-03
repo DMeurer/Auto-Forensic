@@ -36,6 +36,7 @@ pub mod sam;
 pub mod same_file;
 pub mod sessions;
 pub mod shellbags;
+pub mod stick_paths;
 pub mod tasks;
 pub mod usb;
 pub mod usb_connections;
