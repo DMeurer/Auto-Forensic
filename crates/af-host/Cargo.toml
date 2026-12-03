@@ -19,6 +19,8 @@ ewf = "0.4.10"
 vmdk-core = { version = "=0.8.4", default-features = false }
 # vhdx-core (Apache-2.0), D2: VHDX images. No default features.
 vhdx-core = { version = "=0.4.1", default-features = false }
+# bitlocker-core (Apache-2.0), D3, D4: af's fork adds unlocking with a VMK and reads never-written sectors as zeros. No default features.
+bitlocker-core = { git = "https://github.com/DMeurer/bitlocker-forensic", rev = "76d93fc1c87599205206dd6f6f02d6535546a350", default-features = false }
 sha2 = "0.11.1"
 
 [target.'cfg(windows)'.dependencies]
