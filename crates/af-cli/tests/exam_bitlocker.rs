@@ -117,7 +117,7 @@ fn exam_bitlocker_with_its_vmk_reads_like_unlocker() {
     let files = "SELECT kind || ' ' || sha256 || ' ' || regexp_extract(locator, 'fs\\.path:(.*)$', 1) \
                  FROM artifacts WHERE kind NOT LIKE 'fs.%'";
     let indexed = rows(&a, files);
-    assert!(indexed.len() >= 50, "{}", indexed.len());
+    assert!(indexed.len() >= 800, "{}", indexed.len());
     assert_eq!(rows(&b, files), indexed);
 
     // The same events, apart from the IDs each project gives.
