@@ -960,6 +960,14 @@ mod tests {
         assert!(p.sources().unwrap().is_empty());
         assert!(!p.dir.join(KEYS_FILE).exists());
         let vmk = std::fs::read(dir.join("vmk.dat")).unwrap();
+        let listing =
+            crate::run::volumes(std::slice::from_ref(&image), Default::default(), |_| None)
+                .unwrap();
+        let given = [Key::Vmk(vec![0; 32]), Key::Vmk(vmk.clone())];
+        assert_eq!(
+            af_host::bitlocker::match_keys(&listing, &given),
+            [("whole".to_string(), 1)]
+        );
         let (rows, notes) = list_volumes(&[image], |_| Some(Key::Vmk(vmk.clone())));
         let got: Vec<_> = rows
             .iter()
