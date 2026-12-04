@@ -8,6 +8,7 @@
 //!    spool is loaded sorted by time, and the run log and outcomes are saved.
 
 use crate::facts::FactRow;
+use crate::keys::Keys;
 use crate::project::{Project, ProjectError};
 use crate::source::SourceInfo;
 use crate::{EventRow, RecordRow, Store};
@@ -187,6 +188,7 @@ impl Sink for SpoolSink {
 /// source's file systems are opened once and kept for the run.
 struct ProjectOpener {
     sources: Vec<SourceInfo>,
+    keys: Keys,
     opened: Mutex<HashMap<SourceId, Arc<FileSystems>>>,
 }
 
@@ -199,7 +201,7 @@ impl ProjectOpener {
         if let Some(f) = opened.get(&s.id) {
             return Ok(f.clone());
         }
-        let f = Arc::new(file_systems(s)?);
+        let f = Arc::new(file_systems(s, &self.keys)?);
         opened.insert(s.id, f.clone());
         Ok(f)
     }
@@ -386,6 +388,7 @@ pub fn run_project(
     let mut outcomes = reader.store.outcomes()?;
     let opener = ProjectOpener {
         sources: reader.sources()?,
+        keys: Keys::load(&reader.dir)?,
         opened: Mutex::new(HashMap::new()),
     };
     let run_dir = reader.temp.run_dir()?;
@@ -501,10 +504,11 @@ pub fn run_project(
 /// A path below a folder source as the locator step `fs.path` holds it.
 /// A source's file systems, each with the locator of what it sits on: the archive, or a volume
 /// of an image or device. Only NTFS volumes have an adapter so far; others, and NTFS volumes
-/// that don't open, are left out. Empty for folders and loose files.
+/// that don't open, are left out. Empty for folders and loose files. A BitLocker volume opens
+/// when `keys` has its key (D5).
 pub(crate) type FileSystems = Vec<(Locator, Box<dyn FileSystem>)>;
 
-pub(crate) fn file_systems(s: &SourceInfo) -> io::Result<FileSystems> {
+pub(crate) fn file_systems(s: &SourceInfo, keys: &Keys) -> io::Result<FileSystems> {
     let root = Locator::root(&format!("source.{}", s.kind), &s.id.to_string());
     match s.kind.as_str() {
         "archive" => {
@@ -512,8 +516,7 @@ pub(crate) fn file_systems(s: &SourceInfo) -> io::Result<FileSystems> {
             Ok(vec![(root, Box::new(Archive::open(Arc::new(file))?))])
         }
         "image" | "device" => {
-            let img: Arc<dyn ByteSource> = Arc::from(af_host::ewf::open_image(&s.files, root)?);
-            let all = af_host::volumes::list(img)?.volumes;
+            let all = volumes(&s.files, root, |v| keys.get(s.id, v).cloned())?.volumes;
             Ok(all
                 .iter()
                 .filter_map(|v| Some((v.view.locator().clone(), open_fs(v, &all)?.ok()?)))
@@ -521,6 +524,19 @@ pub(crate) fn file_systems(s: &SourceInfo) -> io::Result<FileSystems> {
         }
         _ => Ok(vec![]),
     }
+}
+
+/// The volumes of an image or device, each BitLocker volume `key_for` has a key for read
+/// decrypted (D5). A key that doesn't unlock its volume fails.
+pub(crate) fn volumes(
+    files: &[std::path::PathBuf],
+    root: Locator,
+    key_for: impl Fn(&str) -> Option<af_host::bitlocker::Key>,
+) -> io::Result<af_host::volumes::Listing> {
+    let img: Arc<dyn ByteSource> = Arc::from(af_host::ewf::open_image(files, root)?);
+    let mut listing = af_host::volumes::list(img)?;
+    af_host::bitlocker::unlock_listed(&mut listing, key_for)?;
+    Ok(listing)
 }
 
 /// The file system on a volume: `None` when this build has no reader for its content, else
@@ -849,6 +865,7 @@ pub fn trace(p: &Project, id: u128, max: u64) -> Result<Option<Trace>, ProjectEr
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "its artifact isn't indexed"))?;
         let opener = ProjectOpener {
             sources: sources.clone(),
+            keys: Keys::load(&p.dir)?,
             opened: Mutex::new(HashMap::new()),
         };
         let src = af_core::runner::Opener::open(&opener, a)?;

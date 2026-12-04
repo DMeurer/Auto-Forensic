@@ -41,6 +41,7 @@ dependencies = [
  "af-store",
  "af-windows",
  "clap",
+ "crossterm",
  "duckdb",
  "serde_json",
  "tempfile",
@@ -191,6 +192,7 @@ dependencies = [
  "af-host",
  "duckdb",
  "sha2 0.11.1",
+ "tempfile",
 ]
 
 [[package]]

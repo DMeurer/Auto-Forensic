@@ -11,14 +11,18 @@
 //!   packed root, read in place through `af-fs-archive` without unpacking.
 //! - **Loose files** (anything else) are copied into `sources/<id>/` inside the project, and the
 //!   copy is checked against the original by hash.
+//! - **Keys** for an image's BitLocker volumes (D5) are tried on each of them when it is added and
+//!   kept in the project's keys file ([`crate::keys`]), never in the store.
 //!
 //! Adding stores the SHA-256 of every byte and a quick fingerprint: SHA-256 over the size and
 //! the first, middle and last MiB. Relinking a moved image checks the fingerprint (seconds), or
 //! with `verify` the full hash (minutes). Removing a source deletes its records, events,
 //! entities, artifacts and systems, and a loose file's copy; an image itself is never touched.
 
+use crate::keys::{KEYS_FILE, Keys};
 use crate::project::{Project, ProjectError};
 use af_core::ids::SourceId;
+use af_host::bitlocker::Key;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -79,7 +83,25 @@ pub struct SourceInfo {
 impl Project {
     /// Adds a source: an image by reference, anything else as a copy. Hashes it fully.
     pub fn add_source(&mut self, path: &Path) -> Result<SourceInfo, ProjectError> {
+        self.add_source_with_keys(path, &[])
+    }
+
+    /// Adds a source like [`Self::add_source`], with keys for an image's BitLocker volumes (D5).
+    /// Each key is tried on every BitLocker volume, and one that unlocks none is refused before
+    /// the image is hashed. The keys go into the project's keys file, never the store.
+    pub fn add_source_with_keys(
+        &mut self,
+        path: &Path,
+        keys: &[Key],
+    ) -> Result<SourceInfo, ProjectError> {
         let path = std::fs::canonicalize(path)?;
+        if !keys.is_empty()
+            && (path.is_dir() || !(is_image(&path) || af_host::device::is_block_device(&path)))
+        {
+            return Err(ProjectError::Mismatch(
+                "only images and devices have BitLocker volumes to unlock".into(),
+            ));
+        }
         let id = SourceId::new_random();
         let label = path
             .file_name()
@@ -118,6 +140,25 @@ impl Project {
                 vec![rel.to_string_lossy().into_owned()],
             )
         };
+        let mut project_keys = Keys::load(&self.dir)?;
+        if !keys.is_empty() {
+            let listing =
+                crate::run::volumes(&files, af_core::bytes::Locator::default(), |_| None)?;
+            let fits = af_host::bitlocker::match_keys(&listing, keys);
+            for (n, key) in keys.iter().enumerate() {
+                if !fits.iter().any(|&(_, i)| i == n) {
+                    return Err(ProjectError::Mismatch(format!(
+                        "the {} given ({} of {}) unlocks none of the BitLocker volumes of {label}",
+                        key.name(),
+                        n + 1,
+                        keys.len()
+                    )));
+                }
+            }
+            for (volume, i) in fits {
+                project_keys.add(id, &volume, keys[i].clone());
+            }
+        }
         let (size, sha256, fingerprint) = if kind == "device" {
             // A live device can change under us, so a hash would prove nothing later (I28).
             let img = af_host::raw::RawImage::open(&files, af_core::bytes::Locator::default())
@@ -157,7 +198,7 @@ impl Project {
             None
         };
         let (volumes, notes) = if kind == "image" || kind == "device" {
-            list_volumes(&files)
+            list_volumes(&files, |v| project_keys.get(id, v).cloned())
         } else {
             (vec![], vec![])
         };
@@ -165,6 +206,10 @@ impl Project {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
+        if !keys.is_empty() {
+            // Before the source exists, so it never lacks its keys.
+            project_keys.save(&self.dir)?;
+        }
         let tx = self.store.conn.transaction()?;
         tx.execute(
             "INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'unknown')",
@@ -197,8 +242,17 @@ impl Project {
         }
         for v in &volumes {
             tx.execute(
-                "INSERT INTO volumes VALUES (?, ?, ?, ?, ?, ?)",
-                duckdb::params![id.0, v.id, v.start, v.len, v.description, v.content],
+                "INSERT INTO volumes (source, id, start, len, description, content, unlocked_with) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                duckdb::params![
+                    id.0,
+                    v.id,
+                    v.start,
+                    v.len,
+                    v.description,
+                    v.content,
+                    v.unlocked
+                ],
             )?;
             if let Some(read) = &v.read {
                 tx.execute(
@@ -228,14 +282,19 @@ impl Project {
     /// The volumes found when the source was added, by start, and the notes on its tables.
     pub fn volumes(&self, id: SourceId) -> Result<(Vec<VolumeRow>, Vec<String>), ProjectError> {
         let mut stmt = self.store.conn.prepare(
-            "SELECT v.id, v.start, v.len, v.description, v.content, r.id IS NOT NULL, r.error \
-             FROM volumes v LEFT JOIN volume_reads r ON r.source = v.source AND r.id = v.id \
+            "SELECT v.id, v.start, v.len, v.description, v.content, r.id IS NOT NULL, r.error, \
+             v.unlocked_with FROM volumes v LEFT JOIN volume_reads r ON r.source = v.source AND r.id = v.id \
              WHERE v.source = ? ORDER BY v.start, v.id",
         )?;
+        let keys = Keys::load(&self.dir)?;
         let rows = stmt
             .query_map([id.0], |r| {
+                let unlocked: Option<String> = r.get(7)?;
+                let volume: String = r.get(0)?;
                 Ok(VolumeRow {
-                    id: r.get(0)?,
+                    key_gone: unlocked.is_some() && keys.get(id, &volume).is_none(),
+                    unlocked,
+                    id: volume,
                     start: r.get(1)?,
                     len: r.get(2)?,
                     description: r.get(3)?,
@@ -404,6 +463,10 @@ impl Project {
         }
         tx.execute("DELETE FROM sources WHERE id = ?", [id.0])?;
         tx.commit()?;
+        let mut keys = Keys::load(&self.dir)?;
+        if keys.remove_source(id) {
+            keys.save(&self.dir)?;
+        }
         if s.kind == "loose" {
             let own = self.dir.join("sources").join(id.to_string());
             if own.is_dir() {
@@ -523,6 +586,12 @@ pub struct VolumeRow {
     /// `None` when af has no reader for the content (or the source predates coverage), else
     /// whether the reader opened it, as found when the source was added.
     pub read: Option<Result<(), String>>,
+    /// The kind of key a BitLocker volume was decrypted with when added (D5); `content` and
+    /// `read` are then the plaintext's.
+    pub unlocked: Option<String>,
+    /// Whether the keys file no longer has the key that decrypted the volume, so runs can't
+    /// read it.
+    pub key_gone: bool,
 }
 
 impl VolumeRow {
@@ -535,6 +604,19 @@ impl VolumeRow {
 
     /// What af read of the volume and what it didn't (piece I26). Never claims more than was read.
     pub fn coverage(&self) -> String {
+        match &self.unlocked {
+            Some(k) if self.key_gone => format!(
+                "not read: bitlocker, decrypted with a {k} when added, but {KEYS_FILE} no longer has it; add the source again with its key"
+            ),
+            Some(k) => format!(
+                "decrypted with the {k} in {KEYS_FILE}; {}",
+                self.read_coverage()
+            ),
+            None => self.read_coverage(),
+        }
+    }
+
+    fn read_coverage(&self) -> String {
         let c = self.content.as_str();
         match &self.read {
             // An earlier file system's clusters belong to the volumes on top: its free space
@@ -556,6 +638,9 @@ impl VolumeRow {
                 "not checked: added by an af that didn't record coverage; add the source again"
                     .into()
             }
+            None if c == "bitlocker (locked)" => format!(
+                "not read: {c}; add the source again with its key (--bitlocker-key or --recovery-password)"
+            ),
             None if c.ends_with("(locked)") => format!("not read: {c}, af can't decrypt it yet"),
             None if c == "unknown" && self.id.starts_with("gap") => {
                 "not read: space outside the partitions is only searched for an earlier file system's boot sector".into()
@@ -566,10 +651,13 @@ impl VolumeRow {
     }
 }
 
-/// The volumes of an image or device. One that can't be read is still added, with a note.
-fn list_volumes(files: &[PathBuf]) -> (Vec<VolumeRow>, Vec<String>) {
-    let listing = af_host::ewf::open_image(files, af_core::bytes::Locator::default())
-        .and_then(|src| af_host::volumes::list(std::sync::Arc::from(src)));
+/// The volumes of an image or device, BitLocker ones decrypted where `key_for` has their key.
+/// One that can't be read is still added, with a note.
+fn list_volumes(
+    files: &[PathBuf],
+    key_for: impl Fn(&str) -> Option<Key>,
+) -> (Vec<VolumeRow>, Vec<String>) {
+    let listing = crate::run::volumes(files, af_core::bytes::Locator::default(), key_for);
     match listing {
         Ok(l) => (
             l.volumes
@@ -582,6 +670,8 @@ fn list_volumes(files: &[PathBuf]) -> (Vec<VolumeRow>, Vec<String>) {
                     content: v.content.name().into(),
                     read: crate::run::open_fs(v, &l.volumes)
                         .map(|r| r.map(|_| ()).map_err(|e| e.to_string())),
+                    unlocked: v.unlocked.map(String::from),
+                    key_gone: false,
                 })
                 .collect(),
             l.notes,
@@ -791,6 +881,8 @@ mod tests {
             description: String::new(),
             content: content.into(),
             read: None,
+            unlocked: None,
+            key_gone: false,
         };
         assert_eq!(
             row("ntfs").coverage(),
@@ -811,6 +903,83 @@ mod tests {
         );
     }
 
+    /// D5: a decrypted volume's coverage names its key, and keys.txt decides whether runs can
+    /// still read it. Removing the source removes its key.
+    #[test]
+    fn a_decrypted_volume_names_its_key_and_is_not_read_without_it() {
+        let root = scratch("keys");
+        let mut p = Project::create(&root.join("case"), "t").unwrap();
+        let id = SourceId::new_random();
+        let db = p.store.connection();
+        db.execute(
+            "INSERT INTO sources VALUES (?, 'image', 'b.E01', 0, '', '', 0, NULL, 'unknown')",
+            [id.0],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO volumes (source, id, start, len, description, content, unlocked_with) \
+             VALUES (?, 'whole', 0, 512, 'no partition table', 'ntfs', 'VMK')",
+            [id.0],
+        )
+        .unwrap();
+        db.execute("INSERT INTO volume_reads VALUES (?, 'whole', NULL)", [id.0])
+            .unwrap();
+        let coverage = |p: &Project| p.volumes(id).unwrap().0[0].coverage();
+        assert_eq!(
+            coverage(&p),
+            "not read: bitlocker, decrypted with a VMK when added, but keys.txt no longer has it; add the source again with its key"
+        );
+        let mut keys = Keys::default();
+        keys.add(id, "whole", Key::Vmk(vec![7; 32]));
+        keys.save(&p.dir).unwrap();
+        assert_eq!(
+            coverage(&p),
+            "decrypted with the VMK in keys.txt; read with the ntfs reader; unallocated space, file slack, index slack and volume shadow copies aren't searched"
+        );
+        p.remove_source(id).unwrap();
+        assert!(Keys::load(&p.dir).unwrap().get(id, "whole").is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// D5 on the exam image: a wrong key is refused before anything is hashed or added, and its
+    /// VMK reads the volume as the NTFS inside.
+    #[test]
+    fn the_exam_vmk_opens_its_ntfs_and_a_wrong_key_is_refused() {
+        let dir = Path::new("/mnt/hgfs/VM_sharedFolder/DF/prufung");
+        let image = dir.join("bitlocker.E01");
+        if !image.is_file() {
+            return;
+        }
+        let root = scratch("bde-exam");
+        let mut p = Project::create(&root.join("case"), "t").unwrap();
+        let wrong = p.add_source_with_keys(&image, &[Key::Vmk(vec![0; 32])]);
+        assert_eq!(
+            wrong.err().unwrap().to_string(),
+            "the VMK given (1 of 1) unlocks none of the BitLocker volumes of bitlocker.E01"
+        );
+        assert!(p.sources().unwrap().is_empty());
+        assert!(!p.dir.join(KEYS_FILE).exists());
+        let vmk = std::fs::read(dir.join("vmk.dat")).unwrap();
+        let (rows, notes) = list_volumes(&[image], |_| Some(Key::Vmk(vmk.clone())));
+        let got: Vec<_> = rows
+            .iter()
+            .map(|v| {
+                (
+                    v.id.as_str(),
+                    v.content.as_str(),
+                    v.read.clone(),
+                    v.unlocked.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [("whole", "ntfs", Some(Ok(())), Some("VMK"))],
+            "{notes:?}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn a_bitlocker_image_is_reported_as_not_read() {
         let bde = PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
@@ -827,7 +996,7 @@ mod tests {
             got,
             [(
                 "whole",
-                "not read: bitlocker (locked), af can't decrypt it yet".to_string()
+                "not read: bitlocker (locked); add the source again with its key (--bitlocker-key or --recovery-password)".to_string()
             )]
         );
         std::fs::remove_dir_all(&root).unwrap();
@@ -888,7 +1057,7 @@ mod tests {
                 ),
                 ("gap2", outside.into()),
                 ("2", "read with the fat12 reader; free clusters are listed as <unallocated>, file slack under <slack>".into()),
-                ("3", "not read: bitlocker (locked), af can't decrypt it yet".into()),
+                ("3", "not read: bitlocker (locked); add the source again with its key (--bitlocker-key or --recovery-password)".into()),
                 ("4", format!("not read: the ntfs reader failed: {}", reader_failed.unwrap().unwrap_err())),
             ]
         );

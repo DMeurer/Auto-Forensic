@@ -8,6 +8,9 @@
 //!   acquisition errors it records, from when it was added (I6).
 //! - `volumes` and `volume_notes`: an image's or device's partitions, gaps or whole-disk volume
 //!   with what each holds, and anything odd about its tables, from when it was added (I7–I11).
+//!   A BitLocker volume decrypted with a key from the project's keys file is stored as what it
+//!   holds, with `unlocked_with` naming the kind of key (D5); keys themselves never go in here
+//!   ([`keys`]).
 //! - `artifacts`: the artifact index (F21): kind, locator, source, system and hash.
 //! - `systems` and `system_facts`: one system per import and its identifying facts (F23).
 //! - `run_log`: which plugin version extracted which inputs on which system (F24).
@@ -43,6 +46,7 @@ use std::path::Path;
 pub mod comments;
 pub mod facts;
 pub mod groups;
+pub mod keys;
 pub mod lists;
 pub mod project;
 pub mod rebuild;
@@ -278,6 +282,7 @@ ALTER TABLE links ADD COLUMN IF NOT EXISTS description VARCHAR;
 ALTER TABLE group_members ADD COLUMN IF NOT EXISTS why VARCHAR;
 ALTER TABLE records ADD COLUMN IF NOT EXISTS byte_length UBIGINT;
 ALTER TABLE records ADD COLUMN IF NOT EXISTS byte_within VARCHAR;
+ALTER TABLE volumes ADD COLUMN IF NOT EXISTS unlocked_with VARCHAR;
 ";
 
 /// An open project store.

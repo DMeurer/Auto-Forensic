@@ -4,7 +4,8 @@
 //!
 //! - `project.duckdb`: the store, including a `project` table of name, creation time and the af
 //!   version that created it;
-//! - `tmp/`: temporary run folders (F3), cleared of crash leftovers whenever the project opens.
+//! - `tmp/`: temporary run folders (F3), cleared of crash leftovers whenever the project opens;
+//! - `keys.txt`: BitLocker keys given when adding sources (D5, [`crate::keys`]), if any.
 //!
 //! Creating never touches a folder that already has something in it.
 //!

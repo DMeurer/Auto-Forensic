@@ -26,6 +26,9 @@ pub struct Volume {
     pub description: String,
     pub content: Content,
     pub view: Arc<dyn ByteSource>,
+    /// The kind of key a BitLocker volume was decrypted with ([`crate::bitlocker::unlock_listed`]);
+    /// its `view` and `content` are then the plaintext's.
+    pub unlocked: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -108,6 +111,7 @@ fn earlier(src: &Arc<dyn ByteSource>, out: &mut Listing) -> io::Result<()> {
                 ),
                 content,
                 view,
+                unlocked: None,
             });
         }
     }
@@ -153,6 +157,7 @@ fn walk(src: &Arc<dyn ByteSource>, base: u64, prefix: &str, out: &mut Listing) -
                 description: "no partition table".into(),
                 content: content_of(&**src)?,
                 view: src.clone(),
+                unlocked: None,
             });
         }
         return Ok(());
@@ -174,6 +179,7 @@ fn walk(src: &Arc<dyn ByteSource>, base: u64, prefix: &str, out: &mut Listing) -
             description,
             content,
             view: view.clone(),
+            unlocked: None,
         });
         io::Result::Ok((view, content))
     };
@@ -208,7 +214,7 @@ fn walk(src: &Arc<dyn ByteSource>, base: u64, prefix: &str, out: &mut Listing) -
     Ok(())
 }
 
-fn content_of(src: &dyn ByteSource) -> io::Result<Content> {
+pub(crate) fn content_of(src: &dyn ByteSource) -> io::Result<Content> {
     let mut head = vec![0u8; (HEAD_LEN as u64).min(src.len()) as usize];
     src.read_exact_at(0, &mut head)?;
     Ok(detect(&head))

@@ -56,7 +56,7 @@ impl Project {
         let fss = if is_folder {
             vec![]
         } else {
-            crate::run::file_systems(source)?
+            crate::run::file_systems(source, &crate::keys::Keys::load(&self.dir)?)?
         };
         let fs_vols: Vec<FsVolume> = fss
             .iter()

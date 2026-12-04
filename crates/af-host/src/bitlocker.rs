@@ -6,12 +6,15 @@
 //! zeros (D4, the fork again).
 //! The decrypted volume reads like any other, so its file system opens as usual.
 
+use crate::volumes::{Listing, content_of};
 use af_core::bytes::{ByteSource, Locator, MapBack, SourceReader};
+use af_fmt_volume::Content;
 use bitlocker::{BitLockerVolume, DecryptedVolume};
 use std::io;
 use std::sync::{Arc, Mutex};
 
-/// What unlocks a volume.
+/// What unlocks a volume. No `Debug`, so a key can't reach a log by accident.
+#[derive(Clone)]
 pub enum Key {
     /// The 32-byte volume master key.
     Vmk(Vec<u8>),
@@ -19,6 +22,60 @@ pub enum Key {
     RecoveryPassword(String),
     /// The bytes of a `.BEK` startup key file.
     StartupKey(Vec<u8>),
+}
+
+impl Key {
+    /// What kind of key this is, for messages: never the key itself.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Key::Vmk(_) => "VMK",
+            Key::RecoveryPassword(_) => "recovery password",
+            Key::StartupKey(_) => "startup key",
+        }
+    }
+}
+
+/// For each BitLocker volume of `listing`, its ID and the index of the first of `keys` that
+/// unlocks it (D5). Volumes none of them unlocks are left out.
+pub fn match_keys(listing: &Listing, keys: &[Key]) -> Vec<(String, usize)> {
+    listing
+        .volumes
+        .iter()
+        .filter(|v| v.content == Content::BitLocker)
+        .filter_map(|v| {
+            let fits = keys
+                .iter()
+                .position(|k| Decrypted::unlock(v.view.clone(), k).is_ok())?;
+            Some((v.id.clone(), fits))
+        })
+        .collect()
+}
+
+/// Reads each BitLocker volume of `listing` that `key_for` has a key for decrypted: its view
+/// becomes the plaintext, its content what the plaintext holds, and `unlocked` names the key's
+/// kind (D5). A key that doesn't unlock its volume fails.
+pub fn unlock_listed(
+    listing: &mut Listing,
+    key_for: impl Fn(&str) -> Option<Key>,
+) -> io::Result<()> {
+    for v in &mut listing.volumes {
+        if v.content != Content::BitLocker {
+            continue;
+        }
+        let Some(key) = key_for(&v.id) else {
+            continue;
+        };
+        let d = Decrypted::unlock(v.view.clone(), &key).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("volume {}: its {} doesn't unlock it: {e}", v.id, key.name()),
+            )
+        })?;
+        v.view = Arc::new(d);
+        v.content = content_of(&*v.view)?;
+        v.unlocked = Some(key.name());
+    }
+    Ok(())
 }
 
 /// A BitLocker volume read decrypted.

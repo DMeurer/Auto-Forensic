@@ -8,6 +8,7 @@ use af_core::profile::{NoneProfile, OsProfile};
 use af_core::runner::Plugin;
 use af_core::system::Family;
 use af_core::time::Time;
+use af_host::bitlocker::Key;
 use af_store::project::Project;
 use clap::{Parser, Subcommand};
 use std::io::Write;
@@ -286,6 +287,15 @@ enum SourceCommand {
         /// "YYYY-MM-DD HH:MM:SS". Facts from this source are true as of then.
         #[arg(long, value_name = "UTC")]
         as_of: Option<String>,
+        /// A key file for the image's BitLocker volumes: a 32-byte VMK (as dislocker's `--vmk`
+        /// reads it) or a `.BEK` startup key. Once per key; each is tried on every BitLocker
+        /// volume. Kept in the project's keys.txt, never in its database.
+        #[arg(long = "bitlocker-key", value_name = "FILE")]
+        bitlocker_key: Vec<PathBuf>,
+        /// Ask for a BitLocker recovery password on the terminal (or read a line from piped
+        /// stdin), once per time the flag is given. Never on the command line.
+        #[arg(long, action = clap::ArgAction::Count)]
+        recovery_password: u8,
     },
     /// List the sources with their hashes.
     List { project: PathBuf },
@@ -331,6 +341,52 @@ fn parse_utc(text: &str) -> Result<i64, String> {
     )
     .ok_or_else(bad)?;
     Ok((key.0 - af_core::time::UNIX_EPOCH_KEY).div_euclid(af_core::time::TICKS_PER_SECOND))
+}
+
+/// Reads a secret from the terminal without showing it, or one line from stdin when that is
+/// piped.
+fn read_secret(prompt: &str) -> std::io::Result<String> {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, read};
+    use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+    use std::io::IsTerminal;
+    let mut secret = String::new();
+    if !std::io::stdin().is_terminal() {
+        std::io::stdin().read_line(&mut secret)?;
+        return Ok(secret.trim().into());
+    }
+    let mut err = std::io::stderr();
+    write!(err, "{prompt}")?;
+    err.flush()?;
+    enable_raw_mode()?;
+    let got = loop {
+        match read() {
+            Ok(Event::Key(KeyEvent {
+                code,
+                modifiers,
+                kind: KeyEventKind::Press,
+                ..
+            })) => match code {
+                KeyCode::Enter => break Ok(()),
+                // Raw mode turns Ctrl+C into a key, so it cancels here.
+                KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
+                    break Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "cancelled",
+                    ));
+                }
+                KeyCode::Char(c) => secret.push(c),
+                KeyCode::Backspace => {
+                    secret.pop();
+                }
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(e) => break Err(e),
+        }
+    };
+    disable_raw_mode()?;
+    writeln!(err)?;
+    got.map(|()| secret)
 }
 
 /// How long read-only commands wait while a run writes the project: AF_LOCK_WAIT_SECS, or 30 s.
@@ -577,11 +633,27 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 path,
                 as_kind,
                 as_of,
+                bitlocker_key,
+                recovery_password,
             } => {
                 let as_kind = as_kind.map(|k| Kind::new(&k)).transpose()?;
                 let as_of = as_of.map(|t| parse_utc(&t)).transpose()?;
+                let mut keys = Vec::new();
+                for f in &bitlocker_key {
+                    let b = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
+                    keys.push(if b.len() == 32 {
+                        Key::Vmk(b)
+                    } else {
+                        Key::StartupKey(b)
+                    });
+                }
+                for n in 1..=recovery_password {
+                    let prompt =
+                        format!("BitLocker recovery password ({n} of {recovery_password}): ");
+                    keys.push(Key::RecoveryPassword(read_secret(&prompt)?));
+                }
                 let mut p = Project::open(&project)?;
-                let s = p.add_source(&path)?;
+                let s = p.add_source_with_keys(&path, &keys)?;
                 if let Some(t) = as_of {
                     p.set_as_of(s.id, Some(t), "entered")?;
                 }

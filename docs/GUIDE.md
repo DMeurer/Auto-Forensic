@@ -37,8 +37,9 @@ af status ~/cases/case1
      | A hive it doesn't recognise | `windows.hive.system`, `.software`, `.sam`, `.security`, `.ntuser`, `.usrclass`, `.amcache` |
 
    - `--as-of "YYYY-MM-DD HH:MM"` (UTC) says when the evidence was captured. Facts read from it, such as "this stick is drive F:", are true as of then.
+   - **BitLocker:** `--bitlocker-key FILE` gives a key file, either the 32-byte volume master key (as dislocker's `--vmk` reads it) or a `.BEK` startup key. `--recovery-password` asks for the 48-digit recovery password on the terminal without showing it, or reads one line from piped input; it is never given on the command line. Each flag can be given more than once, and each key is tried on every BitLocker volume of the image. A key that unlocks none of them is refused before the image is hashed. The keys go into `keys.txt` in the project folder, which only you can read. They never go into the database, an export or `af status`. Anyone with that file can decrypt the volumes, so leave it out when you pass the project on. Keys are taken only when the source is added; for another key, remove the source and add it again.
 3. **`af run PROJECT`** runs every plugin. Run it again after adding sources or updating `af`: only new or changed inputs are read again.
-4. **`af status PROJECT`** says what was read, how much, and what wasn't and why. For example, it lists volumes it can't read and plugins whose input isn't in the project. BitLocker volumes are reported as locked. Decrypt them first (for example with `dislocker`), then add the decrypted image.
+4. **`af status PROJECT`** says what was read, how much, and what wasn't and why. For example, it lists volumes it can't read and plugins whose input isn't in the project. A BitLocker volume added without its key is reported as locked. One added with its key says "decrypted with the VMK in keys.txt" (or the recovery password or startup key), and is read like any other volume. If `keys.txt` loses that key, the volume is reported as not read.
 
 Each image or loose file becomes its own *system*. `af system list PROJECT` shows them, with pairs that may be the same machine.
 
